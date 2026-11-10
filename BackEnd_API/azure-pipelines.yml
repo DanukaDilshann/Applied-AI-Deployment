@@ -1,0 +1,74 @@
+# YAML pipeline for building and deploying the Python Function App
+
+trigger:
+- main
+
+variables:
+  vmImageName: 'ubuntu-latest'
+  # Function App code lives at the repo root
+  workingDirectory: '$(System.DefaultWorkingDirectory)'
+  pythonVersion: '3.10'
+
+  # ---- REPLACE THESE TWO BEFORE RUNNING ----
+  # Name of the ARM service connection (Project Settings > Service connections)
+  azureServiceConnection: 'PRD-ServiceConnection'
+  # Exact name of the production Function App resource in Azure
+  functionAppName: 'reporttoolai-prd-func'
+  # ------------------------------------------
+
+pool:
+  vmImage: $(vmImageName)
+
+stages:
+- stage: Build
+  displayName: Build stage
+  jobs:
+  - job: BuildJob
+    displayName: Build job
+    steps:
+    - task: UsePythonVersion@0
+      displayName: 'Use Python $(pythonVersion)'
+      inputs:
+        versionSpec: $(pythonVersion)
+
+    - bash: |
+        python -m pip install --upgrade pip
+        pip install --target="./.python_packages/lib/site-packages" -r ./requirements.txt
+      displayName: 'Install application dependencies'
+      workingDirectory: $(workingDirectory)
+
+    - task: ArchiveFiles@2
+      displayName: 'Archive files'
+      inputs:
+        rootFolderOrFile: $(workingDirectory)
+        includeRootFolder: false
+        archiveType: zip
+        archiveFile: $(Build.ArtifactStagingDirectory)/$(Build.BuildId).zip
+        replaceExistingArchive: true
+
+    - publish: $(Build.ArtifactStagingDirectory)/$(Build.BuildId).zip
+      artifact: drop
+
+- stage: DeployPrd
+  displayName: Deploy to Production
+  dependsOn: Build
+  condition: succeeded()
+  jobs:
+  - deployment: DeployFunctionApp
+    displayName: Deploy Function App (PRD)
+    # Azure DevOps Environment — add approvals/checks here for the prod gate.
+    # Create it under Pipelines > Environments (name it 'production').
+    environment: 'production'
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - task: AzureFunctionApp@2
+            displayName: 'Deploy to Azure Functions (PRD)'
+            inputs:
+              connectedServiceNameARM: $(azureServiceConnection)
+              appType: 'functionAppLinux'
+              appName: $(functionAppName)
+              package: '$(Pipeline.Workspace)/drop/$(Build.BuildId).zip'
+              runtimeStack: 'PYTHON|$(pythonVersion)'
+              deploymentMethod: 'auto'

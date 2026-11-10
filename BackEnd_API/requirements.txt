@@ -1,0 +1,7 @@
+azure-functions
+openpyxl
+pdfplumber
+pyodbc
+azure-storage-blob
+reportlab
+Pillow

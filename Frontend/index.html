@@ -1,0 +1,694 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Excel → RDL Designer</title>
+<style>
+  :root{
+    --bg:#f4f6fb; --panel:#ffffff; --panel-2:#f8fafc; --ink:#1f2937; --muted:#6b7280;
+    --line:#e2e8f0; --line-strong:#cbd5e1; --navy:#1f3a5f; --blue:#2563eb; --blue-ink:#1d4ed8;
+    --teal:#0f766e; --amber:#b45309; --red:#b91c1c; --green:#15803d;
+    --chip:#eef2ff; --chip-ink:#3730a3; --bound:#ecfdf5; --bound-ink:#047857; --bound-line:#6ee7b7;
+    --head:#eef2f7; --cap:#fff7ed; --sel:#dbeafe; --code-bg:#0f172a; --code-ink:#e2e8f0;
+    --shadow:0 1px 2px rgba(15,23,42,.06),0 8px 24px rgba(15,23,42,.06);
+    --radius:12px;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --bg:#0b1120; --panel:#111827; --panel-2:#0f172a; --ink:#e5e7eb; --muted:#94a3b8;
+      --line:#1f2937; --line-strong:#334155; --navy:#93c5fd; --blue:#3b82f6; --blue-ink:#60a5fa;
+      --teal:#5eead4; --amber:#fbbf24; --red:#fca5a5; --green:#86efac;
+      --chip:#1e293b; --chip-ink:#c7d2fe; --bound:#06281f; --bound-ink:#6ee7b7; --bound-line:#065f46;
+      --head:#18212f; --cap:#2a1f10; --sel:#1e3a5f; --code-bg:#0a0f1c; --code-ink:#dbe4f0;
+      --shadow:0 1px 2px rgba(0,0,0,.4),0 10px 30px rgba(0,0,0,.4);
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#0b1120; --panel:#111827; --panel-2:#0f172a; --ink:#e5e7eb; --muted:#94a3b8;
+    --line:#1f2937; --line-strong:#334155; --navy:#93c5fd; --blue:#3b82f6; --blue-ink:#60a5fa;
+    --teal:#5eead4; --amber:#fbbf24; --red:#fca5a5; --green:#86efac;
+    --chip:#1e293b; --chip-ink:#c7d2fe; --bound:#06281f; --bound-ink:#6ee7b7; --bound-line:#065f46;
+    --head:#18212f; --cap:#2a1f10; --sel:#1e3a5f; --code-bg:#0a0f1c; --code-ink:#dbe4f0;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 10px 30px rgba(0,0,0,.4);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+  code,kbd,.mono{font-family:"SF Mono",SFMono-Regular,ui-monospace,Consolas,"Liberation Mono",Menlo,monospace}
+  a{color:var(--blue-ink)}
+  h1,h2,h3{margin:0}
+  .wrap{max-width:1200px;margin:0 auto;padding:0 16px 80px}
+
+  /* Topbar */
+  .top{position:sticky;top:0;z-index:40;background:color-mix(in srgb,var(--panel) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  .top-in{max-width:1200px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700;color:var(--navy);font-size:16px}
+  .brand .dot{width:26px;height:26px;border-radius:7px;background:linear-gradient(135deg,var(--blue),var(--teal));display:grid;place-items:center;color:#fff;font-size:13px}
+  .steps{display:flex;gap:6px;margin-left:4px}
+  .pill{display:flex;align-items:center;gap:7px;padding:5px 11px;border-radius:999px;background:var(--panel-2);border:1px solid var(--line);color:var(--muted);font-size:12.5px;font-weight:600}
+  .pill .n{width:18px;height:18px;border-radius:50%;background:var(--line-strong);color:var(--panel);display:grid;place-items:center;font-size:11px}
+  .pill.active{border-color:var(--blue);color:var(--blue-ink);background:color-mix(in srgb,var(--blue) 10%,var(--panel))}
+  .pill.active .n{background:var(--blue);color:#fff}
+  .pill.done .n{background:var(--green);color:#fff}
+  .spacer{flex:1}
+  .icon-btn{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:9px;padding:7px 12px;font-weight:600;font-size:12.5px;cursor:pointer;display:inline-flex;align-items:center;gap:7px}
+  .icon-btn:hover{border-color:var(--line-strong)}
+
+  /* Settings drawer */
+  .drawer{display:none;border-bottom:1px solid var(--line);background:var(--panel-2)}
+  .drawer.open{display:block}
+  .drawer-in{max-width:1200px;margin:0 auto;padding:14px 16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+  .f label{display:block;font-size:11.5px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:5px}
+  .f input,.f select,.f textarea{width:100%;padding:8px 10px;border:1px solid var(--line-strong);border-radius:9px;background:var(--panel);color:var(--ink);font:inherit}
+  .f input:focus,.f select:focus,.f textarea:focus{outline:2px solid color-mix(in srgb,var(--blue) 40%,transparent);outline-offset:1px;border-color:var(--blue)}
+  .hint{font-size:11.5px;color:var(--muted);margin-top:4px}
+
+  /* Cards */
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);margin-top:18px;overflow:hidden}
+  .card.disabled{opacity:.55;pointer-events:none;filter:grayscale(.3)}
+  .card-h{display:flex;align-items:center;gap:12px;padding:15px 18px;border-bottom:1px solid var(--line)}
+  .card-h .num{width:28px;height:28px;border-radius:8px;background:var(--navy);color:#fff;display:grid;place-items:center;font-weight:800;font-size:14px}
+  .card-h h2{font-size:15.5px}
+  .card-h .sub{color:var(--muted);font-size:12.5px;font-weight:500}
+  .card-b{padding:18px}
+
+  .row{display:flex;gap:14px;flex-wrap:wrap}
+  .col{flex:1;min-width:260px}
+
+  /* Dropzone */
+  .drop{border:2px dashed var(--line-strong);border-radius:11px;padding:22px;text-align:center;cursor:pointer;background:var(--panel-2);transition:.15s}
+  .drop:hover,.drop.drag{border-color:var(--blue);background:color-mix(in srgb,var(--blue) 7%,var(--panel))}
+  .drop .big{font-weight:700;font-size:14.5px}
+  .drop .sm{color:var(--muted);font-size:12.5px;margin-top:3px}
+  .filechip{display:inline-flex;align-items:center;gap:9px;margin-top:12px;padding:8px 12px;border-radius:10px;background:var(--bound);border:1px solid var(--bound-line);color:var(--bound-ink);font-weight:600;font-size:13px}
+  .filechip button{all:unset;cursor:pointer;color:var(--bound-ink);font-weight:800;padding:0 2px}
+
+  textarea.sql{min-height:150px;resize:vertical;font-family:"SF Mono",ui-monospace,Consolas,monospace;font-size:13px;line-height:1.55}
+
+  .btn{border:none;border-radius:10px;padding:10px 16px;font-weight:700;font-size:13.5px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+  .btn.primary{background:var(--blue);color:#fff}
+  .btn.primary:hover{background:var(--blue-ink)}
+  .btn.ghost{background:var(--panel-2);color:var(--ink);border:1px solid var(--line-strong)}
+  .btn.ghost:hover{border-color:var(--muted)}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .btn.sm{padding:6px 11px;font-size:12px;border-radius:8px}
+
+  .alert{border-radius:10px;padding:11px 13px;font-size:13px;margin-top:12px;display:flex;gap:9px;align-items:flex-start}
+  .alert.err{background:color-mix(in srgb,var(--red) 12%,var(--panel));border:1px solid color-mix(in srgb,var(--red) 35%,var(--panel));color:var(--red)}
+  .alert.ok{background:color-mix(in srgb,var(--green) 12%,var(--panel));border:1px solid color-mix(in srgb,var(--green) 30%,var(--panel));color:var(--green)}
+  .alert.info{background:var(--panel-2);border:1px solid var(--line);color:var(--muted)}
+
+  /* Map layout */
+  .map{display:grid;grid-template-columns:1fr 320px;gap:16px}
+  @media (max-width:900px){.map{grid-template-columns:1fr}}
+  .gridbox{border:1px solid var(--line);border-radius:11px;overflow:auto;max-height:62vh;background:var(--panel)}
+  table.sketch{border-collapse:separate;border-spacing:0;width:100%;font-size:12.5px}
+  table.sketch td{border:1px solid var(--line);padding:5px 7px;vertical-align:middle;position:relative;min-width:60px;max-width:220px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  table.sketch td.ruler{position:sticky;top:0;z-index:3;background:var(--navy);color:#fff;text-align:center;font-weight:700;font-size:11px;cursor:default;min-width:60px}
+  table.sketch td.ruler .cn{display:block;font-weight:500;opacity:.8;font-size:10px;max-width:120px;overflow:hidden;text-overflow:ellipsis}
+  table.sketch td.ruler.role-row{box-shadow:inset 0 -3px 0 #f59e0b}
+  table.sketch td.ruler.role-col{box-shadow:inset 0 -3px 0 #38bdf8}
+  table.sketch td.ruler.role-data{box-shadow:inset 0 -3px 0 #34d399}
+  table.sketch td.hd{background:var(--head);font-weight:600}
+  table.sketch td.cap{background:var(--cap);font-weight:700;box-shadow:inset 0 -2px 0 var(--amber)}
+  table.sketch td.num{text-align:right;font-variant-numeric:tabular-nums}
+  table.sketch td.detail{box-shadow:inset 3px 0 0 var(--teal)}
+  table.sketch td.sel{outline:2px solid var(--blue);outline-offset:-2px;background:var(--sel)}
+  table.sketch td.bound{background:var(--bound);color:var(--bound-ink)}
+  .fieldbadge{display:block;font-size:10px;font-weight:800;color:var(--bound-ink);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .emptycell{color:var(--muted);opacity:.4}
+
+  .side h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:9px}
+  .side .block{border:1px solid var(--line);border-radius:11px;padding:13px;margin-bottom:13px;background:var(--panel-2)}
+  .selinfo{font-size:12.5px;color:var(--muted);min-height:18px}
+  .selinfo b{color:var(--ink)}
+  .search{width:100%;padding:7px 10px;border:1px solid var(--line-strong);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit;margin-bottom:9px}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;max-height:220px;overflow:auto}
+  .chip{border:1px solid var(--line-strong);background:var(--panel);border-radius:8px;padding:5px 9px;font-size:12px;font-weight:600;cursor:pointer;color:var(--chip-ink);display:inline-flex;align-items:center;gap:6px}
+  .chip:hover{border-color:var(--blue);background:var(--chip)}
+  .chip.used{opacity:.5}
+  .chip .u{width:6px;height:6px;border-radius:50%;background:var(--bound-ink)}
+  .statusline{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;margin-top:4px}
+  .bar{height:7px;border-radius:999px;background:var(--line);overflow:hidden;flex:1}
+  .bar > i{display:block;height:100%;background:var(--teal);width:0}
+
+  details.adv{border:1px solid var(--line);border-radius:11px;margin-top:13px;background:var(--panel-2)}
+  details.adv > summary{cursor:pointer;padding:11px 14px;font-weight:700;font-size:13px;list-style:none;display:flex;align-items:center;gap:8px}
+  details.adv > summary::-webkit-details-marker{display:none}
+  details.adv > summary .tw{transition:.15s;color:var(--muted)}
+  details.adv[open] > summary .tw{transform:rotate(90deg)}
+  .adv-b{padding:0 14px 14px}
+  .mini{font-size:12px;color:var(--muted);margin:2px 0 10px}
+
+  .hfitem{display:grid;grid-template-columns:1fr 92px 110px 30px;gap:7px;align-items:center;margin-bottom:7px}
+  .hfitem input,.hfitem select{padding:6px 8px;border:1px solid var(--line-strong);border-radius:7px;background:var(--panel);color:var(--ink);font:inherit;font-size:12px}
+  .hfitem .del{all:unset;cursor:pointer;text-align:center;color:var(--red);font-weight:800}
+  .grid2{display:grid;grid-template-columns:1fr 1fr 1fr;gap:9px}
+  @media (max-width:560px){.grid2{grid-template-columns:1fr}.hfitem{grid-template-columns:1fr 1fr}}
+
+  /* Output */
+  .xmlwrap{position:relative;margin-top:14px;border:1px solid var(--line);border-radius:11px;overflow:hidden}
+  .xmlwrap pre{margin:0;max-height:52vh;overflow:auto;background:var(--code-bg);color:var(--code-ink);padding:14px 15px;font-family:"SF Mono",ui-monospace,Consolas,monospace;font-size:12px;line-height:1.55}
+  .xmlbar{display:flex;align-items:center;gap:9px;padding:10px 13px;background:var(--panel-2);border-bottom:1px solid var(--line)}
+  .xmlbar .fn{font-weight:700;font-size:13px}
+  .xmlbar .spacer{flex:1}
+  .spin{width:15px;height:15px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .7s linear infinite;display:inline-block}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--navy);color:#fff;padding:10px 16px;border-radius:10px;font-weight:600;font-size:13px;box-shadow:var(--shadow);opacity:0;pointer-events:none;transition:.2s;z-index:80}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  .muted{color:var(--muted)}
+  .kbd{font-size:11px;padding:1px 5px;border:1px solid var(--line-strong);border-bottom-width:2px;border-radius:5px;background:var(--panel-2)}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);margin-top:9px}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .sw{width:13px;height:13px;border-radius:3px;border:1px solid var(--line)}
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="top-in">
+      <div class="brand"><span class="dot">▦</span> Excel&nbsp;→&nbsp;RDL&nbsp;Designer</div>
+      <div class="steps" id="steps">
+        <div class="pill active" data-step="1"><span class="n">1</span> Source</div>
+        <div class="pill" data-step="2"><span class="n">2</span> Map fields</div>
+        <div class="pill" data-step="3"><span class="n">3</span> Generate</div>
+      </div>
+      <div class="spacer"></div>
+      <button class="icon-btn" id="themeBtn" title="Toggle theme">◐ Theme</button>
+      <button class="icon-btn" id="setBtn">⚙ Settings</button>
+    </div>
+    <div class="drawer" id="drawer">
+      <div class="drawer-in">
+        <div class="f"><label>Function URL</label><input id="cfgUrl" placeholder="http://localhost:7071/api/http_trigger" /><div class="hint">The HTTP-trigger endpoint of the Azure Function.</div></div>
+        <div class="f"><label>Functions key <span class="muted">(optional)</span></label><input id="cfgKey" placeholder="x-functions-key" /><div class="hint">Only if the function is key-protected.</div></div>
+        <div class="f"><label>User Id</label><input id="cfgUser" placeholder="e.g. 10577" /></div>
+        <div class="f"><label>Tenant Code</label><input id="cfgTenant" placeholder="e.g. ACME" /></div>
+        <div class="f"><label>Database</label><select id="cfgDb"><option value="CORE">CORE</option><option value="PAYROLL">PAYROLL</option></select></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap">
+
+    <!-- STEP 1 -->
+    <div class="card" id="card1">
+      <div class="card-h"><span class="num">1</span><div><h2>Source</h2><div class="sub">Upload the Excel layout and the SQL query that feeds it.</div></div></div>
+      <div class="card-b">
+        <div class="row">
+          <div class="col">
+            <div class="f"><label>Report layout (Excel / CSV)</label></div>
+            <div class="drop" id="drop">
+              <div class="big">Drop a file here or click to browse</div>
+              <div class="sm">.xlsx · .xls · .xlsm · .csv · .tsv</div>
+            </div>
+            <input type="file" id="file" accept=".xlsx,.xls,.xlsm,.csv,.tsv" hidden />
+            <div id="filechipWrap"></div>
+          </div>
+          <div class="col">
+            <div class="f"><label>SQL query</label>
+              <textarea class="sql" id="query" placeholder="SELECT EmployeeId, FullName, Department, NetPay&#10;FROM vw_Payslip&#10;WHERE Period = @Period"></textarea>
+              <div class="hint">Columns are discovered by running this query with every <code>@parameter</code> bound to NULL (zero rows, never committed).</div>
+            </div>
+          </div>
+        </div>
+        <div style="margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button class="btn primary" id="parseBtn">Parse Excel + SQL →</button>
+          <span class="muted" id="parseHint" style="font-size:12.5px"></span>
+        </div>
+        <div id="err1"></div>
+      </div>
+    </div>
+
+    <!-- STEP 2 -->
+    <div class="card disabled" id="card2">
+      <div class="card-h"><span class="num">2</span><div><h2>Map fields</h2><div class="sub">Click a cell in the layout, then a field to bind it. Bound cells become the repeating data band.</div></div></div>
+      <div class="card-b">
+        <div class="map">
+          <div>
+            <div class="gridbox"><div id="grid" class="muted" style="padding:20px">Parse a file to see its layout.</div></div>
+            <div class="legend">
+              <span><span class="sw" style="background:var(--head)"></span> Header / static</span>
+              <span><span class="sw" style="background:var(--cap);box-shadow:inset 0 -2px 0 var(--amber)"></span> Column-name row</span>
+              <span><span class="sw" style="background:var(--bound);border-color:var(--bound-line)"></span> Bound to field</span>
+              <span><span class="sw" style="box-shadow:inset 3px 0 0 var(--teal)"></span> Detail band</span>
+            </div>
+          </div>
+          <div class="side">
+            <div class="block">
+              <h3>Selected cell</h3>
+              <div class="selinfo" id="selInfo">None selected.</div>
+              <div style="margin-top:9px;display:flex;gap:7px">
+                <button class="btn ghost sm" id="unbindBtn" disabled>Unbind</button>
+                <button class="btn ghost sm" id="autoMapBtn">⚡ Auto-map</button>
+                <button class="btn ghost sm" id="clearBtn">Clear all</button>
+              </div>
+            </div>
+            <div class="block">
+              <h3>Fields <span class="muted" id="fieldCount"></span></h3>
+              <input class="search" id="fieldSearch" placeholder="Filter fields…" />
+              <div class="chips" id="chips"></div>
+            </div>
+            <div class="block">
+              <h3>Mapping status</h3>
+              <div class="statusline"><div class="bar"><i id="mapBar"></i></div><span id="mapStat" class="mono">0 / 0</span></div>
+              <div class="mini" id="mapNote" style="margin-top:8px"></div>
+            </div>
+          </div>
+        </div>
+
+        <details class="adv" id="advMatrix">
+          <summary><span class="tw">▸</span> Matrix (crosstab) — optional</summary>
+          <div class="adv-b">
+            <div class="mini">Turn the flat table into an SSRS matrix: pick which column groups the rows, which groups the columns, and which holds the values. All three are required for a matrix; otherwise a flat table is generated.</div>
+            <label style="display:inline-flex;align-items:center;gap:8px;font-weight:700;font-size:13px;margin-bottom:10px;cursor:pointer"><input type="checkbox" id="mxOn" /> Enable matrix</label>
+            <div class="grid2" id="mxRoles" style="opacity:.5;pointer-events:none">
+              <div class="f"><label>Row group</label><select id="mxRow"></select></div>
+              <div class="f"><label>Column group</label><select id="mxCol"></select></div>
+              <div class="f"><label>Data (values)</label><select id="mxData"></select></div>
+            </div>
+          </div>
+        </details>
+
+        <details class="adv" id="advHF">
+          <summary><span class="tw">▸</span> Header &amp; footer boxes — optional</summary>
+          <div class="adv-b">
+            <div class="mini">Extra text boxes appended below the engine's own logo/title/date header and page-number footer. Snap one to a column to align it with that column of the table.</div>
+            <div class="grid2" style="grid-template-columns:1fr 1fr">
+              <div>
+                <h3 style="font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px">Header boxes</h3>
+                <div id="hdrItems"></div>
+                <button class="btn ghost sm" data-add="header">+ Add header box</button>
+              </div>
+              <div>
+                <h3 style="font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px">Footer boxes</h3>
+                <div id="ftrItems"></div>
+                <button class="btn ghost sm" data-add="footer">+ Add footer box</button>
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+
+    <!-- STEP 3 -->
+    <div class="card disabled" id="card3">
+      <div class="card-h"><span class="num">3</span><div><h2>Generate</h2><div class="sub">Build the RDL and download it for SQL Server Reporting Services.</div></div></div>
+      <div class="card-b">
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button class="btn primary" id="genBtn">Generate RDL →</button>
+          <button class="btn ghost" id="dlBtn" disabled>⤓ Download .rdl</button>
+          <button class="btn ghost" id="copyBtn" disabled>⧉ Copy XML</button>
+          <span class="muted" id="genHint" style="font-size:12.5px"></span>
+        </div>
+        <div id="err3"></div>
+        <div id="out"></div>
+      </div>
+    </div>
+
+    <p class="muted" style="font-size:12px;margin-top:22px;text-align:center">
+      Single-file client for the Excel-to-RDL Azure Function · <code>GetExcelAndSql</code> → map → <code>GenerateRdl</code>.
+      No data leaves your browser except the two calls to the Function URL you configure.
+    </p>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+(function(){
+  // ---------------- state ----------------
+  var LS = "excel2rdl.cfg";
+  var state = {
+    cfg: { url:"http://localhost:7071/api/http_trigger", key:"", user:"", tenant:"", db:"CORE" },
+    fileName:null, fileB64:null,
+    sketch:null, fields:[], bindings:{}, sel:null,
+    matrix:{ enabled:false, rowGroupCol:null, colGroupCol:null, dataCol:null },
+    header:[], footer:[],
+    rdl:null, rdlName:"report.rdl",
+    busy:false
+  };
+  var $ = function(id){ return document.getElementById(id); };
+  function esc(s){ return String(s==null?"":s).replace(/[&<>]/g,function(m){return{"&":"&amp;","<":"&lt;",">":"&gt;"}[m];}); }
+  function cellKey(r,c){ return r+"_"+c; }
+  function toast(msg){ var t=$("toast"); t.textContent=msg; t.classList.add("show"); clearTimeout(t._t); t._t=setTimeout(function(){t.classList.remove("show");},1900); }
+
+  // ---------------- config persistence ----------------
+  function loadCfg(){
+    try{ var s=JSON.parse(localStorage.getItem(LS)||"null"); if(s) Object.assign(state.cfg,s); }catch(e){}
+    $("cfgUrl").value=state.cfg.url; $("cfgKey").value=state.cfg.key;
+    $("cfgUser").value=state.cfg.user; $("cfgTenant").value=state.cfg.tenant; $("cfgDb").value=state.cfg.db;
+  }
+  function saveCfg(){
+    state.cfg.url=$("cfgUrl").value.trim(); state.cfg.key=$("cfgKey").value.trim();
+    state.cfg.user=$("cfgUser").value.trim(); state.cfg.tenant=$("cfgTenant").value.trim(); state.cfg.db=$("cfgDb").value;
+    try{ localStorage.setItem(LS, JSON.stringify(state.cfg)); }catch(e){}
+  }
+  ["cfgUrl","cfgKey","cfgUser","cfgTenant","cfgDb"].forEach(function(id){ $(id).addEventListener("change", saveCfg); $(id).addEventListener("input", saveCfg); });
+
+  // ---------------- theme ----------------
+  (function(){ try{ var t=localStorage.getItem("excel2rdl.theme"); if(t) document.documentElement.setAttribute("data-theme",t); }catch(e){} })();
+  $("themeBtn").addEventListener("click", function(){
+    var cur=document.documentElement.getAttribute("data-theme");
+    var dark = cur ? cur==="dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+    var next = dark ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    try{ localStorage.setItem("excel2rdl.theme", next); }catch(e){}
+  });
+  $("setBtn").addEventListener("click", function(){ $("drawer").classList.toggle("open"); });
+
+  // ---------------- API ----------------
+  function apiCall(inputType, userInput){
+    var cfg=state.cfg;
+    if(!cfg.url) return Promise.reject(new Error("Set the Function URL in Settings first."));
+    var headers={ "Content-Type":"application/json" };
+    if(cfg.key) headers["x-functions-key"]=cfg.key;
+    var body={ InputType:inputType, UserId:cfg.user||"anonymous", TenantCode:cfg.tenant||"DEFAULT", DBType:cfg.db, UserInput:userInput };
+    return fetch(cfg.url, { method:"POST", headers:headers, body:JSON.stringify(body) })
+      .then(function(res){
+        return res.text().then(function(txt){
+          var data; try{ data=JSON.parse(txt); }catch(e){ throw new Error("Non-JSON response (HTTP "+res.status+"): "+txt.slice(0,300)); }
+          if(!res.ok || data.ok===false){ throw new Error((data&&(data.error||data.details))||("HTTP "+res.status)); }
+          return data;
+        });
+      }, function(netErr){
+        throw new Error("Could not reach the Function at "+cfg.url+". Is it running, and does CORS allow this origin? ("+netErr.message+")");
+      });
+  }
+
+  // ---------------- step 1: file + parse ----------------
+  var drop=$("drop");
+  drop.addEventListener("click", function(){ $("file").click(); });
+  ["dragenter","dragover"].forEach(function(ev){ drop.addEventListener(ev,function(e){ e.preventDefault(); drop.classList.add("drag"); }); });
+  ["dragleave","drop"].forEach(function(ev){ drop.addEventListener(ev,function(e){ e.preventDefault(); drop.classList.remove("drag"); }); });
+  drop.addEventListener("drop", function(e){ var f=e.dataTransfer.files&&e.dataTransfer.files[0]; if(f) readFile(f); });
+  $("file").addEventListener("change", function(e){ var f=e.target.files&&e.target.files[0]; if(f) readFile(f); });
+
+  function readFile(f){
+    state.fileName=f.name;
+    var reader=new FileReader();
+    reader.onload=function(){
+      var res=reader.result||""; var i=res.indexOf(","); state.fileB64 = i>=0?res.slice(i+1):res;
+      renderFileChip();
+    };
+    reader.onerror=function(){ showErr("err1","Could not read the file."); };
+    reader.readAsDataURL(f);
+  }
+  function renderFileChip(){
+    var w=$("filechipWrap");
+    if(!state.fileName){ w.innerHTML=""; return; }
+    w.innerHTML='<div class="filechip">📄 '+esc(state.fileName)+' <button title="Remove" id="rmFile">✕</button></div>';
+    $("rmFile").addEventListener("click", function(){ state.fileName=null; state.fileB64=null; $("file").value=""; renderFileChip(); });
+  }
+  function showErr(id,msg){ $(id).innerHTML = msg?('<div class="alert err">⚠ <div>'+esc(msg)+'</div></div>'):""; }
+  function showOk(id,msg){ $(id).innerHTML = msg?('<div class="alert ok">✓ <div>'+esc(msg)+'</div></div>'):""; }
+
+  $("parseBtn").addEventListener("click", function(){
+    showErr("err1","");
+    var q=$("query").value.trim();
+    if(!state.fileB64){ showErr("err1","Upload an Excel or CSV file first."); return; }
+    if(!q){ showErr("err1","Enter the SQL query that provides the report data."); return; }
+    setBusy($("parseBtn"), true, "Parsing…");
+    apiCall("GetExcelAndSql", { ExcelBase64:state.fileB64, FileName:state.fileName, Query:q })
+      .then(function(data){
+        state.sketch=data.sketch; state.fields=(data.fields||[]).map(String);
+        state.bindings={}; state.sel=null;
+        state.matrix={ enabled:false, rowGroupCol:null, colGroupCol:null, dataCol:null };
+        state.rdl=null;
+        state.rdlName=(state.sketch.baseName||"report")+".rdl";
+        onSketchLoaded();
+        toast("Layout parsed — "+state.fields.length+" fields found");
+      })
+      .catch(function(e){ showErr("err1", e.message); })
+      .finally(function(){ setBusy($("parseBtn"), false, "Parse Excel + SQL →"); });
+  });
+
+  function setBusy(btn, on, label){
+    btn.disabled=on;
+    btn.innerHTML = on ? ('<span class="spin"></span> '+esc(label)) : esc(label);
+  }
+
+  // ---------------- after sketch loads ----------------
+  function detailRow(){ var sk=state.sketch; var hr=(sk.headerRows==null?sk.nrows:sk.headerRows); return Math.min(hr, Math.max(0,sk.nrows-1)); }
+
+  function onSketchLoaded(){
+    $("card2").classList.remove("disabled");
+    $("card3").classList.remove("disabled");
+    setStep(2);
+    renderGrid(); renderChips(); renderStatus(); renderSel();
+    renderMatrixRoles(); renderHF("header"); renderHF("footer");
+    $("card2").scrollIntoView({behavior:"smooth", block:"start"});
+  }
+
+  function setStep(n){
+    [1,2,3].forEach(function(s){
+      var pill=document.querySelector('.pill[data-step="'+s+'"]');
+      pill.classList.toggle("active", s===n);
+      pill.classList.toggle("done", s<n);
+    });
+  }
+
+  // ---------------- grid ----------------
+  function renderGrid(){
+    var sk=state.sketch; if(!sk){ return; }
+    var hr = sk.headerRows==null?sk.nrows:sk.headerRows;
+    var capRow = sk.dataHeaderRow;
+    var dcols = sk.dataColumns||[];
+    var mx=state.matrix;
+    var html='<table class="sketch"><tbody>';
+    // ruler
+    html+='<tr><td class="ruler" style="left:0;z-index:4">r\\c</td>';
+    for(var c=0;c<sk.ncols;c++){
+      var roleCls="";
+      if(mx.enabled){
+        if(mx.rowGroupCol===c) roleCls=" role-row";
+        else if(mx.colGroupCol===c) roleCls=" role-col";
+        else if(mx.dataCol===c) roleCls=" role-data";
+      }
+      html+='<td class="ruler'+roleCls+'">'+c+'<span class="cn">'+esc(dcols[c]||("Col"+(c+1)))+'</span></td>';
+    }
+    html+='</tr>';
+    for(var r=0;r<sk.nrows;r++){
+      html+='<tr>';
+      html+='<td class="ruler" style="left:0">'+r+'</td>';
+      for(var cc=0;cc<sk.ncols;cc++){
+        var cell=sk.grid[r][cc];
+        if(cell.covered) continue;
+        var k=cellKey(r,cc);
+        var cls=[];
+        if(r<hr) cls.push("hd");
+        if(r===capRow) cls.push("cap");
+        if(cell.isNum) cls.push("num");
+        if(r>=hr || state.bindings[k]) cls.push("detail");
+        if(state.sel===k) cls.push("sel");
+        var bound=state.bindings[k];
+        if(bound) cls.push("bound");
+        var span="";
+        if(cell.colspan>1) span+=' colspan="'+cell.colspan+'"';
+        if(cell.rowspan>1) span+=' rowspan="'+cell.rowspan+'"';
+        var val = cell.value==null?"":esc(cell.value);
+        var inner = val || (r>=hr?'<span class="emptycell">·</span>':'');
+        if(bound) inner += '<span class="fieldbadge">= '+esc(bound)+'</span>';
+        html+='<td class="'+cls.join(" ")+'"'+span+' data-k="'+k+'" title="row '+r+', col '+cc+'">'+inner+'</td>';
+      }
+      html+='</tr>';
+    }
+    html+='</tbody></table>';
+    $("grid").classList.remove("muted");
+    $("grid").style.padding="0";
+    $("grid").innerHTML=html;
+  }
+  $("grid").addEventListener("click", function(e){
+    var td=e.target.closest("td[data-k]"); if(!td) return;
+    state.sel = (state.sel===td.getAttribute("data-k")) ? null : td.getAttribute("data-k");
+    renderGrid(); renderSel(); renderChips();
+  });
+
+  // ---------------- selected cell ----------------
+  function renderSel(){
+    var s=state.sel, info=$("selInfo"), ub=$("unbindBtn");
+    if(!s){ info.textContent="None selected — click a cell in the layout."; ub.disabled=true; return; }
+    var parts=s.split("_"), r=+parts[0], c=+parts[1];
+    var b=state.bindings[s];
+    info.innerHTML='Cell <b>row '+r+', col '+c+'</b>'+(b?(' → bound to <b>'+esc(b)+'</b>'):' — pick a field to bind.');
+    ub.disabled=!b;
+  }
+  $("unbindBtn").addEventListener("click", function(){
+    if(state.sel && state.bindings[state.sel]){ delete state.bindings[state.sel]; afterBindChange(); }
+  });
+  $("clearBtn").addEventListener("click", function(){
+    if(!Object.keys(state.bindings).length) return;
+    state.bindings={}; afterBindChange(); toast("All bindings cleared");
+  });
+  function afterBindChange(){ renderGrid(); renderSel(); renderChips(); renderStatus(); }
+
+  // ---------------- field chips ----------------
+  function usedFields(){ var u={}; Object.keys(state.bindings).forEach(function(k){ u[state.bindings[k]]=true; }); return u; }
+  function renderChips(){
+    var used=usedFields(), q=($("fieldSearch").value||"").toLowerCase();
+    $("fieldCount").textContent="("+state.fields.length+")";
+    var html="";
+    state.fields.filter(function(f){ return !q || f.toLowerCase().indexOf(q)>=0; }).forEach(function(f){
+      html+='<span class="chip'+(used[f]?" used":"")+'" data-f="'+esc(f)+'">'+(used[f]?'<span class="u"></span>':'')+esc(f)+'</span>';
+    });
+    $("chips").innerHTML = html || '<span class="muted" style="font-size:12px">No fields match.</span>';
+  }
+  $("fieldSearch").addEventListener("input", renderChips);
+  $("chips").addEventListener("click", function(e){
+    var ch=e.target.closest(".chip[data-f]"); if(!ch) return;
+    var f=ch.getAttribute("data-f");
+    if(!state.sel){ toast("Select a cell first, then click a field"); return; }
+    state.bindings[state.sel]=f; afterBindChange();
+  });
+
+  // ---------------- auto-map ----------------
+  function norm(s){ return String(s||"").toLowerCase().replace(/[^a-z0-9]/g,""); }
+  $("autoMapBtn").addEventListener("click", function(){
+    var sk=state.sketch; if(!sk) return;
+    var dr=detailRow(); var dcols=sk.dataColumns||[]; var n=0;
+    var fieldByNorm={}; state.fields.forEach(function(f){ fieldByNorm[norm(f)]=f; });
+    for(var c=0;c<sk.ncols;c++){
+      // skip covered anchor at detail row
+      var cell=sk.grid[dr] && sk.grid[dr][c];
+      if(!cell || cell.covered) continue;
+      var match = fieldByNorm[norm(dcols[c])];
+      if(match){ state.bindings[cellKey(dr,c)]=match; n++; }
+    }
+    afterBindChange();
+    toast(n? ("Auto-mapped "+n+" column"+(n>1?"s":"")) : "No column names matched a field");
+  });
+
+  // ---------------- mapping status ----------------
+  function renderStatus(){
+    var sk=state.sketch; if(!sk){ return; }
+    var ncols=sk.ncols;
+    var colsBound={}; Object.keys(state.bindings).forEach(function(k){ colsBound[k.split("_")[1]]=true; });
+    var mapped=Object.keys(colsBound).length;
+    $("mapStat").textContent = mapped+" / "+ncols+" cols";
+    $("mapBar").style.width = ncols? (100*mapped/ncols)+"%" : "0";
+    var total=Object.keys(state.bindings).length;
+    $("mapNote").innerHTML = total
+      ? (total+" cell"+(total>1?"s":"")+" bound. The bound row(s) become the repeating <b>Details</b> band.")
+      : "No cells bound yet — the first data row will repeat as-is. Bind cells to pull live values from your query.";
+  }
+
+  // ---------------- matrix ----------------
+  function colOptions(includeNone){
+    var sk=state.sketch, dcols=sk.dataColumns||[], h=includeNone?'<option value="">— none —</option>':"";
+    for(var c=0;c<sk.ncols;c++){ h+='<option value="'+c+'">'+c+' · '+esc(dcols[c]||("Col"+(c+1)))+'</option>'; }
+    return h;
+  }
+  function renderMatrixRoles(){
+    var sk=state.sketch; if(!sk) return;
+    ["mxRow","mxCol","mxData"].forEach(function(id){ $(id).innerHTML=colOptions(true); });
+    $("mxOn").checked=state.matrix.enabled;
+    $("mxRoles").style.opacity=state.matrix.enabled?"1":".5";
+    $("mxRoles").style.pointerEvents=state.matrix.enabled?"auto":"none";
+    $("mxRow").value=state.matrix.rowGroupCol==null?"":state.matrix.rowGroupCol;
+    $("mxCol").value=state.matrix.colGroupCol==null?"":state.matrix.colGroupCol;
+    $("mxData").value=state.matrix.dataCol==null?"":state.matrix.dataCol;
+  }
+  $("mxOn").addEventListener("change", function(){ state.matrix.enabled=this.checked; renderMatrixRoles(); renderGrid(); });
+  function mxSet(key,val){ state.matrix[key]= val===""?null:+val; renderGrid(); }
+  $("mxRow").addEventListener("change", function(){ mxSet("rowGroupCol", this.value); });
+  $("mxCol").addEventListener("change", function(){ mxSet("colGroupCol", this.value); });
+  $("mxData").addEventListener("change", function(){ mxSet("dataCol", this.value); });
+
+  // ---------------- header/footer boxes ----------------
+  var hfSeq=1;
+  function renderHF(which){
+    var arr = which==="header"?state.header:state.footer;
+    var box = $(which==="header"?"hdrItems":"ftrItems");
+    var sk=state.sketch;
+    var html="";
+    arr.forEach(function(it,idx){
+      var colOpts='<option value="">no column</option>';
+      if(sk){ for(var c=0;c<sk.ncols;c++){ colOpts+='<option value="'+c+'"'+(it.col===c?" selected":"")+'>col '+c+'</option>'; } }
+      html+='<div class="hfitem" data-which="'+which+'" data-idx="'+idx+'">'
+        +'<input data-k="text" placeholder="Text…" value="'+esc(it.text||"")+'" />'
+        +'<select data-k="align"><option value="left"'+(it.align==="left"?" selected":"")+'>Left</option><option value="center"'+(it.align==="center"?" selected":"")+'>Center</option><option value="right"'+(it.align==="right"?" selected":"")+'>Right</option></select>'
+        +'<select data-k="col">'+colOpts+'</select>'
+        +'<button class="del" title="Remove">✕</button></div>';
+    });
+    box.innerHTML=html;
+  }
+  document.addEventListener("click", function(e){
+    var add=e.target.closest("[data-add]");
+    if(add){ var w=add.getAttribute("data-add"); (w==="header"?state.header:state.footer).push({id:"b"+(hfSeq++),text:"",align:"left",col:null}); renderHF(w); return; }
+    var del=e.target.closest(".hfitem .del");
+    if(del){ var it=del.closest(".hfitem"); var w=it.getAttribute("data-which"); var i=+it.getAttribute("data-idx"); (w==="header"?state.header:state.footer).splice(i,1); renderHF(w); return; }
+  });
+  document.addEventListener("input", function(e){
+    var row=e.target.closest(".hfitem"); if(!row) return;
+    var w=row.getAttribute("data-which"), i=+row.getAttribute("data-idx"), k=e.target.getAttribute("data-k");
+    var arr=(w==="header"?state.header:state.footer); if(!arr[i]) return;
+    if(k==="col") arr[i].col = e.target.value===""?null:+e.target.value;
+    else arr[i][k]=e.target.value;
+  });
+  document.addEventListener("change", function(e){
+    var row=e.target.closest(".hfitem"); if(!row) return;
+    var w=row.getAttribute("data-which"), i=+row.getAttribute("data-idx"), k=e.target.getAttribute("data-k");
+    var arr=(w==="header"?state.header:state.footer); if(!arr[i]) return;
+    if(k==="col") arr[i].col = e.target.value===""?null:+e.target.value;
+    else arr[i][k]=e.target.value;
+  });
+
+  // ---------------- step 3: generate ----------------
+  $("genBtn").addEventListener("click", function(){
+    showErr("err3",""); showOk("err3","");
+    if(!state.sketch){ showErr("err3","Parse a layout first."); return; }
+    var q=$("query").value.trim();
+    var mx=state.matrix, matrixPayload=null;
+    if(mx.enabled){
+      matrixPayload={ enabled:true, rowGroupCol:mx.rowGroupCol, colGroupCol:mx.colGroupCol, dataCol:mx.dataCol };
+    }
+    var ui={
+      Sketch:state.sketch,
+      Bindings:state.bindings,
+      Query:q,
+      Fields:state.fields,
+      Matrix:matrixPayload,
+      Header:cleanHF(state.header),
+      Footer:cleanHF(state.footer)
+    };
+    setBusy($("genBtn"), true, "Generating…");
+    apiCall("GenerateRdl", ui)
+      .then(function(data){
+        state.rdl=data.rdl; state.rdlName=data.fileName||state.rdlName;
+        renderOut(); setStep(3);
+        $("dlBtn").disabled=false; $("copyBtn").disabled=false;
+        showOk("err3","RDL generated — "+state.rdlName);
+        $("card3").scrollIntoView({behavior:"smooth", block:"start"});
+      })
+      .catch(function(e){ showErr("err3", e.message); })
+      .finally(function(){ setBusy($("genBtn"), false, "Generate RDL →"); });
+  });
+  function cleanHF(arr){ return (arr||[]).filter(function(it){ return (it.text||"").trim(); }).map(function(it){ return { id:it.id, text:it.text, align:it.align, col:it.col }; }); }
+
+  function renderOut(){
+    var xml=state.rdl||"";
+    var bytes=new Blob([xml]).size;
+    $("out").innerHTML =
+      '<div class="xmlwrap"><div class="xmlbar"><span class="fn">📄 '+esc(state.rdlName)+'</span>'
+      +'<span class="muted" style="font-size:12px">'+xml.split("\n").length+' lines · '+(bytes/1024).toFixed(1)+' KB</span>'
+      +'<span class="spacer"></span></div>'
+      +'<pre id="xmlPre"></pre></div>';
+    $("xmlPre").textContent = xml;
+  }
+  $("dlBtn").addEventListener("click", function(){
+    if(!state.rdl) return;
+    var blob=new Blob([state.rdl], {type:"application/xml"});
+    var a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=state.rdlName;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){ URL.revokeObjectURL(a.href); },1000);
+    toast("Downloaded "+state.rdlName);
+  });
+  $("copyBtn").addEventListener("click", function(){
+    if(!state.rdl) return;
+    navigator.clipboard.writeText(state.rdl).then(function(){ toast("RDL XML copied"); }, function(){ toast("Copy failed"); });
+  });
+
+  // ---------------- init ----------------
+  loadCfg();
+})();
+</script>
+</body>
+</html>

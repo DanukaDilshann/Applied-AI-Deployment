@@ -1,0 +1,31 @@
+/* Light theme for the Visual Query Builder. Dark is the default (defined in
+   querybuilder.css); these rules only apply when the root carries
+   data-qb-theme="light". Higher specificity than the base .qb-app rules, so
+   order of import does not matter. */
+
+.qb-app[data-qb-theme="light"] {
+  --bg: #eef1f5;
+  --panel: #ffffff;
+  --panel-2: #f3f6fa;
+  --line: #d7dde6;
+  --ink: #1f2937;
+  --ink-dim: #6b7684;
+  --accent: #2563eb;
+  --accent-dim: #d3e2fb;
+  --good: #0ea06f;
+  --mid: #b26a16;
+  --low: #c44b42;
+  --purple: #7c3aed;
+  --canvas-grid: #e3e9f1;
+  color-scheme: light;
+}
+
+/* Surfaces that are hardcoded dark in the base CSS (code/editor areas). */
+.qb-app[data-qb-theme="light"] .editor,
+.qb-app[data-qb-theme="light"] .paste-box textarea,
+.qb-app[data-qb-theme="light"] .paste-box .field,
+.qb-app[data-qb-theme="light"] .dlg .prev,
+.qb-app[data-qb-theme="light"] .list .addcat {
+  background: #f7f9fc;
+  color: #1f2937;
+}

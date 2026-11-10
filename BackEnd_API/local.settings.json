@@ -1,0 +1,17 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage:true",
+    "FUNCTIONS_WORKER_RUNTIME": "python",
+    "BLOB_ACCOUNT_NAME": "sketchtordltest",
+    "BLOB_ACCOUNT_KEY": "Un+FWsBx8UEoBx2FloRapDtk/wZAnnLuhGEgFxsh+n8Fd5uzeiQ8O5MG9GcAl3U66xkKqKHqe1Om+AStJ7cXUw==",
+    "BLOB_CONTAINER_NAME": "exceltordl",
+    "DB_DRIVER":"ODBC Driver 17 for SQL Server",
+    "DB_SERVER":"hcm15-qa-tenant.database.windows.net",
+    "Proll_DB_SERVER":"mihcm-qa-payroll.database.windows.net", 
+    "Proll_DB_DATABASE":"QA_LKA", 
+    "DB_DATABASE":"QA",
+    "DB_UID":"chathura",
+    "DB_PWD":"chatura2k!"
+  }
+}

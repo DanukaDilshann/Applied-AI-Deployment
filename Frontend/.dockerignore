@@ -1,0 +1,14 @@
+node_modules
+.next
+.git
+.gitignore
+npm-debug.log
+Dockerfile
+.dockerignore
+.env.local
+*.local
+*.log
+README.md
+RELATIONSHIP_TRAINER.md
+tsconfig.tsbuildinfo
+azure-pipelines.yml

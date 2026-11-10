@@ -1,0 +1,17 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage:true",
+    "FUNCTIONS_WORKER_RUNTIME": "python",
+    "BLOB_ACCOUNT_NAME": "mihcmqa",
+    "BLOB_ACCOUNT_KEY": "ht/PSJvHkHyiBftSsR1hOZ+F8R5nKU7GkeMPYd/4aTWqMy6nsyWX+Oc8tMX4ty//W0pXzagpEDGpavOix07hLg==",
+    "BLOB_CONTAINER_NAME": "mihcm-ai-uploaded-files",
+    "DB_DRIVER":"ODBC Driver 17 for SQL Server",
+    "DB_SERVER":"hcm15-qa-tenant.database.windows.net",
+    "Proll_DB_SERVER":"mihcm-qa-payroll.database.windows.net", 
+    "Proll_DB_DATABASE":"QA_LKA", 
+    "DB_DATABASE":"QA",
+    "DB_UID":"chathura",
+    "DB_PWD":"chatura2k!"
+  }
+}
