@@ -18,6 +18,20 @@ interface Props {
     c: number,
     mods?: { toggle?: boolean; range?: boolean }
   ) => void;
+  /** Rows selected via the left gutter (whole-row highlight). */
+  selRows?: Set<number>;
+  /** Columns selected via the top header (whole-column highlight). */
+  selCols?: Set<number>;
+  /** Click a row-number in the left gutter to select the whole row. */
+  onSelectRow?: (
+    r: number,
+    mods?: { toggle?: boolean; range?: boolean }
+  ) => void;
+  /** Click a column letter in the top header to select the whole column. */
+  onSelectCol?: (
+    c: number,
+    mods?: { toggle?: boolean; range?: boolean }
+  ) => void;
 }
 
 // Translate a cell's RDL-oriented style into inline CSS for the live preview.
@@ -31,6 +45,18 @@ function previewStyle(style?: CellStyle): CSSProperties {
   if (style.backgroundColor) css.backgroundColor = style.backgroundColor;
   if (style.align) css.textAlign = style.align.toLowerCase() as CSSProperties["textAlign"];
   return css;
+}
+
+// Excel-style column letters: 0 -> A, 25 -> Z, 26 -> AA, …
+function colLetter(n: number): string {
+  let s = "";
+  let x = n + 1;
+  while (x > 0) {
+    const m = (x - 1) % 26;
+    s = String.fromCharCode(65 + m) + s;
+    x = Math.floor((x - 1) / 26);
+  }
+  return s;
 }
 
 const ROLE_LABEL: Record<MatrixRole, string> = {
@@ -50,6 +76,10 @@ export default function SketchTable({
   onHeaderClick,
   selected,
   onSelect,
+  selRows,
+  selCols,
+  onSelectRow,
+  onSelectCol,
 }: Props) {
   const [hover, setHover] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -62,17 +92,59 @@ export default function SketchTable({
     setEditing(null);
   };
 
+  // Whole-row / whole-column selection, used both to tint cells and to light
+  // up the matching gutter/header handle.
+  const rowSelected = (r: number) => !!selRows?.has(r);
+  const colSelected = (c: number) => !!selCols?.has(c);
+
   return (
     <div className="sketch-scroll">
-      <table className="sketch">
+      <table className="sketch has-handles">
         <colgroup>
+          {/* Leading gutter column holds the Excel-style row numbers. */}
+          <col className="gutter-col" />
           {colWidths.map((w, i) => (
             <col key={i} style={{ width: `${Math.max(w * 96, 90)}px` }} />
           ))}
         </colgroup>
+        <thead>
+          <tr className="sk-headrow">
+            {/* Corner cell — click to select the whole sketch is not wired;
+                it just anchors the gutter + header. */}
+            <th className="sk-corner" aria-hidden="true" />
+            {Array.from({ length: ncols }, (_, c) => (
+              <th
+                key={c}
+                className={"sk-colhead" + (colSelected(c) ? " active" : "")}
+                title={`Column ${colLetter(c)} — click to select, Delete to remove`}
+                onClick={(e) =>
+                  onSelectCol?.(c, {
+                    toggle: e.ctrlKey || e.metaKey,
+                    range: e.shiftKey,
+                  })
+                }
+              >
+                {colLetter(c)}
+              </th>
+            ))}
+          </tr>
+        </thead>
         <tbody>
           {grid.map((row, r) => (
             <tr key={r}>
+              {/* Left gutter — click the number to select the whole row. */}
+              <th
+                className={"sk-rowhead" + (rowSelected(r) ? " active" : "")}
+                title={`Row ${r + 1} — click to select, Delete to remove`}
+                onClick={(e) =>
+                  onSelectRow?.(r, {
+                    toggle: e.ctrlKey || e.metaKey,
+                    range: e.shiftKey,
+                  })
+                }
+              >
+                {r + 1}
+              </th>
               {row.map((cell, c) => {
                 if (cell.covered) return null;
                 const key = cellKey(r, c);
@@ -98,7 +170,9 @@ export default function SketchTable({
                 }
                 if (isRoleRow) classes.push("role-header");
                 if (role) classes.push("role-" + role);
-                if (selected?.has(key)) classes.push("selected");
+                if (selected?.has(key) || rowSelected(r) || colSelected(c)) {
+                  classes.push("selected");
+                }
 
                 return (
                   <td

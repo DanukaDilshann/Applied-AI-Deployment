@@ -194,6 +194,7 @@ def _filename_from_path(excel_path):
     without_query = excel_path.split("?", 1)[0].split("#", 1)[0]
     name = os.path.basename(without_query) or without_query.replace("\\", "/").rsplit("/", 1)[-1]
     resolved = unquote(name) or "workbook.xlsx"
+    logging.info('abc')
     logging.info("_filename_from_path OUTPUT filename: %s", resolved)
     return resolved
 
@@ -582,12 +583,12 @@ def http_trigger(req: func.HttpRequest) -> func.HttpResponse:
     # =========================================================
     if input_type == "GetExcelAndSql":
         logging.info("Branch GetExcelAndSql: start")
-        sql_query = user_input.get("Query")
+        # The SQL query is optional: a user can upload an Excel sketch on its
+        # own and move straight to mapping. When a query is supplied we discover
+        # its fields; when it is absent we return an empty field list.
+        sql_query = user_input.get("Query") or ""
         logging.info("GetExcelAndSql INPUT Query: %s", _preview(sql_query))
 
-        if not sql_query:
-            return _json_response(
-                {"ok": False, "error": "Query is required"}, status_code=400)
         if not isinstance(sql_query, str):
             return _json_response(
                 {"ok": False, "error": "Query must be a string"},
@@ -604,18 +605,22 @@ def http_trigger(req: func.HttpRequest) -> func.HttpResponse:
             logging.info(
                 "parse_to_sketch OUTPUT: %s", _preview(make_json_serializable(sketch)))
 
-            logging.info(
-                "parse_sql_fields INPUT -> DBType=%s tenant_code=%s query=%s",
-                db_type, tenant_code, _preview(sql_query))
-            _, fields = parse_sql_fields(
-                query=sql_query,
-                DBType=db_type,
-                server_result=server_result,
-                tenant_code=tenant_code,
-            )
-            logging.info(
-                "parse_sql_fields OUTPUT fields: %s",
-                _preview(make_json_serializable(fields)))
+            fields = []
+            if sql_query.strip():
+                logging.info(
+                    "parse_sql_fields INPUT -> DBType=%s tenant_code=%s query=%s",
+                    db_type, tenant_code, _preview(sql_query))
+                _, fields = parse_sql_fields(
+                    query=sql_query,
+                    DBType=db_type,
+                    server_result=server_result,
+                    tenant_code=tenant_code,
+                )
+                logging.info(
+                    "parse_sql_fields OUTPUT fields: %s",
+                    _preview(make_json_serializable(fields)))
+            else:
+                logging.info("No SQL query supplied — skipping field discovery")
 
             return _json_response(
                 {
@@ -739,16 +744,17 @@ def http_trigger(req: func.HttpRequest) -> func.HttpResponse:
         sketch_fields = user_input.get("Fields")
         group_by = user_input.get("GroupBy") or None
         output_mode = user_input.get("OutputMode") or "combined"
+        sort = user_input.get("Sort") or []
         header_items = user_input.get("Header") or []
         footer_items = user_input.get("Footer") or []
         logging.info(
             "GenerateExcel INPUT -> file_name=%s params=%d sketch=%s "
-            "bindings=%d group_by=%s output_mode=%s query=%s",
+            "bindings=%d group_by=%s output_mode=%s sort=%s query=%s",
             file_name,
             len(query_params) if isinstance(query_params, dict) else 0,
             "yes" if sketch else "no",
             len(sketch_bindings) if isinstance(sketch_bindings, dict) else 0,
-            group_by, output_mode, _preview(sql_query),
+            group_by, output_mode, _preview(sort), _preview(sql_query),
         )
 
         if not sql_query:
@@ -798,7 +804,8 @@ def http_trigger(req: func.HttpRequest) -> func.HttpResponse:
                     sketch, sketch_bindings, columns, rows,
                     sql_fields=sketch_fields,
                     group_by=group_by, output_mode=output_mode, logo=logo,
-                    header_items=header_items, footer_items=footer_items)
+                    header_items=header_items, footer_items=footer_items,
+                    sort=sort)
                 logging.info(
                     "build_excel_from_sketch OUTPUT: %d bytes", len(xlsx_bytes))
             else:
@@ -848,17 +855,18 @@ def http_trigger(req: func.HttpRequest) -> func.HttpResponse:
         sketch_fields = user_input.get("Fields")
         group_by = user_input.get("GroupBy") or None
         output_mode = user_input.get("OutputMode") or "combined"
+        sort = user_input.get("Sort") or []
         orientation = (user_input.get("Orientation") or "portrait")
         header_items = user_input.get("Header") or []
         footer_items = user_input.get("Footer") or []
         logging.info(
             "GeneratePdf INPUT -> file_name=%s params=%d sketch=%s "
-            "bindings=%d group_by=%s output_mode=%s orientation=%s query=%s",
+            "bindings=%d group_by=%s output_mode=%s sort=%s orientation=%s query=%s",
             file_name,
             len(query_params) if isinstance(query_params, dict) else 0,
             "yes" if sketch else "no",
             len(sketch_bindings) if isinstance(sketch_bindings, dict) else 0,
-            group_by, output_mode, orientation, _preview(sql_query),
+            group_by, output_mode, _preview(sort), orientation, _preview(sql_query),
         )
 
         if not sql_query:
@@ -910,7 +918,8 @@ def http_trigger(req: func.HttpRequest) -> func.HttpResponse:
                     group_by=group_by, output_mode=output_mode,
                     orientation=orientation,
                     title=sketch.get("name") or file_name, logo=logo,
-                    header_items=header_items, footer_items=footer_items)
+                    header_items=header_items, footer_items=footer_items,
+                    sort=sort)
             else:
                 # Flat dump: wrap the columns/rows in a minimal one-band sketch.
                 flat_sketch, flat_bindings = _flat_pdf_sketch(columns)
@@ -918,7 +927,8 @@ def http_trigger(req: func.HttpRequest) -> func.HttpResponse:
                     flat_sketch, flat_bindings, columns, rows,
                     group_by=group_by, output_mode=output_mode,
                     orientation=orientation, title=file_name, logo=logo,
-                    header_items=header_items, footer_items=footer_items)
+                    header_items=header_items, footer_items=footer_items,
+                    sort=sort)
             logging.info(
                 "build_pdf_from_sketch OUTPUT: %d bytes", len(pdf_bytes))
 

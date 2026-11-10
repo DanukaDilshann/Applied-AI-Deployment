@@ -112,44 +112,25 @@ export default function LogoUploader() {
 
   return (
     <div className="hf-toolbox">
-      <div className="col-head">
-        Company logo
-        <span className="map-hint hf-toolbox-hint">
-          shown on the generated RDL, Excel &amp; PDF — PNG or JPEG, up to 2&nbsp;MB
-        </span>
-      </div>
+      <div className="col-head">Logo</div>
 
-      <div
-        className="hf-toolbox-row"
-        style={{ alignItems: "center", gap: 14, flexWrap: "wrap" }}
-      >
-        <div
-          style={{
-            width: 120,
-            height: 60,
-            border: "1px dashed var(--border, #3a3f4b)",
-            borderRadius: 8,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            overflow: "hidden",
-            background: "rgba(255,255,255,0.03)",
-            flex: "0 0 auto",
-          }}
+      <div className="logo-area">
+        {/* The slot itself is the uploader: click to pick, and once a logo is
+            saved it previews right here. */}
+        <button
+          type="button"
+          className="logo-slot"
+          onClick={pick}
+          disabled={busy}
+          title={state.hasLogo ? "Click to replace the logo" : "Click to upload a logo"}
         >
           {state.logoUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={state.logoUrl}
-              alt="Company logo"
-              style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }}
-            />
+            <img src={state.logoUrl} alt="Logo" />
           ) : (
-            <span className="map-hint" style={{ fontSize: 11 }}>
-              No logo
-            </span>
+            <span className="logo-slot-ph">{busy ? "Working…" : "+ Upload logo"}</span>
           )}
-        </div>
+        </button>
 
         <input
           ref={fileRef}
@@ -159,14 +140,10 @@ export default function LogoUploader() {
           style={{ display: "none" }}
         />
 
-        <button type="button" className="btn-ghost" onClick={pick} disabled={busy}>
-          {busy ? "Working…" : state.hasLogo ? "Replace logo" : "+ Upload logo"}
-        </button>
-
         {state.hasLogo && (
           <button
             type="button"
-            className="btn-ghost"
+            className="logo-remove"
             onClick={remove}
             disabled={busy}
             title="Remove the logo from reports"

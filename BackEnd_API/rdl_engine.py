@@ -1452,10 +1452,101 @@ def _xl_sheet_title(value, used):
     return title
 
 
+# =============================================================
+# Multi-field grouping + sorting helpers (shared by Excel + PDF)
+# =============================================================
+def normalize_group_fields(group_by):
+    """Accept a single field name, a comma string, or a list; return a clean
+    ordered list of distinct field names."""
+    if not group_by:
+        return []
+    if isinstance(group_by, str):
+        parts = [p.strip() for p in group_by.split(",")]
+    else:
+        parts = [str(p).strip() for p in group_by if p is not None]
+    out = []
+    for p in parts:
+        if p and p not in out:
+            out.append(p)
+    return out
+
+
+def normalize_sort(sort):
+    """Accept a list of {field, dir} dicts (or plain field strings) and return
+    [(field, descending_bool), ...]. Unknown/blank entries are dropped."""
+    out = []
+    for s in (sort or []):
+        if isinstance(s, str):
+            field, direction = s, "asc"
+        elif isinstance(s, dict):
+            field = s.get("field") or s.get("Field")
+            direction = s.get("dir") or s.get("Dir") or "asc"
+        else:
+            continue
+        if not field:
+            continue
+        out.append((str(field), str(direction).lower() == "desc"))
+    return out
+
+
+def sort_rows(rows, col_index, sort_spec):
+    """Stable multi-key sort. Keys are applied right-to-left so the first key is
+    primary. Within a column numbers sort numerically, other values by their
+    lower-cased string, and NULLs sort last (ascending)."""
+    if not rows or not sort_spec:
+        return rows
+    out = list(rows)
+    for field, descending in reversed(sort_spec):
+        idx = col_index.get(field)
+        if idx is None:
+            continue
+
+        def sort_key(row, idx=idx):
+            v = row[idx] if idx < len(row) else None
+            if v is None:
+                return (1, 0, 0.0, "")
+            cv = _xl_coerce(v)
+            if is_number(cv):
+                return (0, 0, float(cv), "")
+            return (0, 1, 0.0, str(cv).lower())
+
+        out.sort(key=sort_key, reverse=descending)
+    return out
+
+
+def partition_rows(rows, idx):
+    """Partition rows by a single column index, preserving first-seen order.
+    Returns (ordered_keys, {key: [rows]})."""
+    groups, order = {}, []
+    for row in (rows or []):
+        key = row[idx] if (idx is not None and idx < len(row)) else None
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(row)
+    return order, groups
+
+
+def composite_partition(rows, idxs):
+    """Partition rows by the tuple of several column indices (combination
+    grouping), preserving first-seen order. Returns (ordered_key_tuples,
+    {key_tuple: [rows]})."""
+    groups, order = {}, []
+    for row in (rows or []):
+        key = tuple(
+            (row[i] if (i is not None and i < len(row)) else None) for i in idxs
+        )
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(row)
+    return order, groups
+
+
 def build_excel_from_sketch(sk, bindings, columns, rows,
                             sql_fields=None, sheet_name=None,
                             group_by=None, output_mode="combined", logo=None,
-                            header_items=None, footer_items=None):
+                            header_items=None, footer_items=None, sort=None):
     """
     Render an .xlsx that mirrors the uploaded sketch's layout, filled with the
     query result — the Excel counterpart of generate_rdl.
@@ -1683,11 +1774,48 @@ def build_excel_from_sketch(sk, bindings, columns, rows,
     wb = Workbook()
     wb.remove(wb.active)  # start clean; sheets added explicitly below
 
-    group_idx = col_index.get(group_by) if group_by else None
+    # Resolve the ordered group fields to column indices (drop any the query
+    # didn't return), then sort the rows by the multi-key sort spec up-front so
+    # every output mode sees them in order.
+    group_fields = normalize_group_fields(group_by)
+    group_pairs = [(g, col_index.get(g)) for g in group_fields]
+    group_pairs = [(g, i) for g, i in group_pairs if i is not None]
+    group_fields = [g for g, i in group_pairs]
+    group_idxs = [i for g, i in group_pairs]
+    rows = sort_rows(rows, col_index, normalize_sort(sort))
     default_title = (sheet_name or sk.get("name") or "Report")
 
+    def subtotal_of(grows):
+        """{col: sum} over the numeric bound band columns for these rows."""
+        sub = {}
+        for c, f in band_field_by_col.items():
+            idx = col_index.get(f)
+            if idx is None:
+                continue
+            total, seen = 0, False
+            for row in grows:
+                cv = _xl_coerce(row[idx] if idx < len(row) else None)
+                if is_number(cv):
+                    total += cv
+                    seen = True
+            if seen:
+                sub[c] = total
+        return sub
+
+    def write_group_header(ws, xl_r, text):
+        hc = ws.cell(row=xl_r, column=1)
+        hc.value = text
+        hc.font = Font(bold=True)
+        if ncols > 1:
+            try:
+                ws.merge_cells(start_row=xl_r, start_column=1,
+                               end_row=xl_r, end_column=ncols)
+            except Exception:
+                pass
+        return xl_r + 1
+
     # ---- No grouping: single flat sheet (header + all rows + footer). ----
-    if group_idx is None:
+    if not group_idxs:
         ws = wb.create_sheet(_xl_sheet_title(default_title, set()))
         apply_col_widths(ws)
         place_logo(ws)
@@ -1696,85 +1824,82 @@ def build_excel_from_sketch(sk, bindings, columns, rows,
         xl_r = write_band(ws, rows, xl_r)
         xl_r = write_rows(ws, bottom_rows, xl_r, None, False)
         set_footer(ws)
-    else:
-        # Partition rows by the group-key value, preserving first-seen order.
-        groups = {}
-        order = []
-        for row in (rows or []):
-            key = row[group_idx] if group_idx < len(row) else None
-            if key not in groups:
-                groups[key] = []
-                order.append(key)
-            groups[key].append(row)
-
-        if output_mode == "bursting":
-            # ---- One worksheet per group. ----
-            used = set()
-            if not order:
-                ws = wb.create_sheet(_xl_sheet_title(default_title, used))
-                apply_col_widths(ws)
-                place_logo(ws)
-                xl_r = write_hf(ws, header_items, start_row)
-                xl_r = write_rows(ws, top_rows, xl_r, None, False)
-                xl_r = write_band(ws, [], xl_r)
-                xl_r = write_rows(ws, bottom_rows, xl_r, None, False)
-                set_footer(ws)
-            for key in order:
-                ws = wb.create_sheet(_xl_sheet_title(key, used))
-                apply_col_widths(ws)
-                place_logo(ws)
-                xl_r = write_hf(ws, header_items, start_row)
-                xl_r = write_rows(ws, top_rows, xl_r, None, False)
-                xl_r = write_band(ws, groups[key], xl_r)
-                xl_r = write_rows(ws, bottom_rows, xl_r, None, False)
-                set_footer(ws)
-        else:
-            # ---- Combined: group header + band + subtotal, then grand total. ----
-            ws = wb.create_sheet(_xl_sheet_title(default_title, set()))
+    elif output_mode == "bursting":
+        # ---- One worksheet per unique combination of all group fields. ----
+        order, groups = composite_partition(rows, group_idxs)
+        used = set()
+        if not order:
+            ws = wb.create_sheet(_xl_sheet_title(default_title, used))
             apply_col_widths(ws)
             place_logo(ws)
             xl_r = write_hf(ws, header_items, start_row)
             xl_r = write_rows(ws, top_rows, xl_r, None, False)
-            grand = {c: 0 for c in band_field_by_col}
-            grand_has = {c: False for c in band_field_by_col}
-            for key in order:
-                grows = groups[key]
-                # group header row
-                hc = ws.cell(row=xl_r, column=1)
-                hc.value = "{}: {}".format(group_by, "" if key is None else key)
-                hc.font = Font(bold=True)
-                if ncols > 1:
-                    try:
-                        ws.merge_cells(start_row=xl_r, start_column=1,
-                                       end_row=xl_r, end_column=ncols)
-                    except Exception:
-                        pass
-                xl_r += 1
-                # detail band for this group
-                xl_r = write_band(ws, grows, xl_r)
-                # subtotal row
-                sub = {}
-                for c, f in band_field_by_col.items():
-                    idx = col_index.get(f)
-                    if idx is None:
-                        continue
-                    total, seen = 0, False
-                    for row in grows:
-                        v = row[idx] if idx < len(row) else None
-                        if is_number(_xl_coerce(v)):
-                            total += _xl_coerce(v)
-                            seen = True
-                    if seen:
-                        sub[c] = total
-                        grand[c] += total
-                        grand_has[c] = True
-                xl_r = write_total_row(ws, xl_r, "Subtotal ({})".format(
-                    "" if key is None else key), sub)
-            # grand total across all groups
-            grand_sums = {c: grand[c] for c in grand if grand_has[c]}
-            xl_r = write_total_row(ws, xl_r, "Grand Total", grand_sums)
+            xl_r = write_band(ws, [], xl_r)
             xl_r = write_rows(ws, bottom_rows, xl_r, None, False)
             set_footer(ws)
+        for key in order:
+            tab = " / ".join("" if k is None else str(k) for k in key)
+            ws = wb.create_sheet(_xl_sheet_title(tab or default_title, used))
+            apply_col_widths(ws)
+            place_logo(ws)
+            xl_r = write_hf(ws, header_items, start_row)
+            xl_r = write_rows(ws, top_rows, xl_r, None, False)
+            xl_r = write_band(ws, groups[key], xl_r)
+            xl_r = write_rows(ws, bottom_rows, xl_r, None, False)
+            set_footer(ws)
+    elif output_mode == "nested":
+        # ---- Nested hierarchy: a header + subtotal at every group level,
+        #      detail rows at the innermost level, then one grand total. ----
+        ws = wb.create_sheet(_xl_sheet_title(default_title, set()))
+        apply_col_widths(ws)
+        place_logo(ws)
+        xl_r = write_hf(ws, header_items, start_row)
+        xl_r = write_rows(ws, top_rows, xl_r, None, False)
+
+        def emit_level(xl_r, subset, level):
+            order, groups = partition_rows(subset, group_idxs[level])
+            is_leaf = level == len(group_idxs) - 1
+            for key in order:
+                grows = groups[key]
+                indent = "    " * level
+                xl_r = write_group_header(ws, xl_r, "{}{}: {}".format(
+                    indent, group_fields[level], "" if key is None else key))
+                if is_leaf:
+                    xl_r = write_band(ws, grows, xl_r)
+                else:
+                    xl_r = emit_level(xl_r, grows, level + 1)
+                xl_r = write_total_row(
+                    ws, xl_r,
+                    "{}Subtotal · {}: {}".format(
+                        indent, group_fields[level],
+                        "" if key is None else key),
+                    subtotal_of(grows))
+            return xl_r
+
+        xl_r = emit_level(xl_r, rows, 0)
+        xl_r = write_total_row(ws, xl_r, "Grand Total", subtotal_of(rows))
+        xl_r = write_rows(ws, bottom_rows, xl_r, None, False)
+        set_footer(ws)
+    else:
+        # ---- Combined: one header + band + subtotal per unique combination
+        #      of the group fields, then a grand total. ----
+        order, groups = composite_partition(rows, group_idxs)
+        ws = wb.create_sheet(_xl_sheet_title(default_title, set()))
+        apply_col_widths(ws)
+        place_logo(ws)
+        xl_r = write_hf(ws, header_items, start_row)
+        xl_r = write_rows(ws, top_rows, xl_r, None, False)
+        for key in order:
+            grows = groups[key]
+            label = " · ".join(
+                "{}: {}".format(group_fields[i], "" if k is None else k)
+                for i, k in enumerate(key))
+            xl_r = write_group_header(ws, xl_r, label)
+            xl_r = write_band(ws, grows, xl_r)
+            xl_r = write_total_row(ws, xl_r, "Subtotal", subtotal_of(grows))
+        xl_r = write_total_row(ws, xl_r, "Grand Total", subtotal_of(rows))
+        xl_r = write_rows(ws, bottom_rows, xl_r, None, False)
+        set_footer(ws)
 
     if not wb.sheetnames:
         wb.create_sheet("Report")
@@ -1827,7 +1952,7 @@ def build_pdf_from_sketch(sk, bindings, columns, rows,
                           sql_fields=None, group_by=None,
                           output_mode="combined", orientation="portrait",
                           title=None, logo=None,
-                          header_items=None, footer_items=None):
+                          header_items=None, footer_items=None, sort=None):
     """
     Render a PDF that mirrors the uploaded sketch's layout, filled with the
     query result — the PDF counterpart of build_excel_from_sketch.
@@ -2005,11 +2130,10 @@ def build_pdf_from_sketch(sk, bindings, columns, rows,
                               0.5, rl_colors.grey))
         flow["data"].append(row_cells)
 
-    def emit_group_header(flow, key):
+    def emit_group_header(flow, text):
         out_r = len(flow["data"])
         row_cells = ["" for _ in range(ncols)]
-        row_cells[0] = P("{}: {}".format(group_by, "" if key is None else key),
-                         bold=True)
+        row_cells[0] = P(text, bold=True)
         if ncols > 1:
             flow["style"].append(("SPAN", (0, out_r), (ncols - 1, out_r)))
         flow["style"].append(("BACKGROUND", (0, out_r), (ncols - 1, out_r),
@@ -2053,72 +2177,100 @@ def build_pdf_from_sketch(sk, bindings, columns, rows,
         story.extend(hdr_paras)
         story.append(Spacer(1, 6))
 
-    group_idx = col_index.get(group_by) if group_by else None
+    # Resolve ordered group fields -> indices (drop any the query didn't
+    # return) and sort rows by the multi-key sort spec up-front.
+    group_fields = normalize_group_fields(group_by)
+    group_pairs = [(g, col_index.get(g)) for g in group_fields]
+    group_pairs = [(g, i) for g, i in group_pairs if i is not None]
+    group_fields = [g for g, i in group_pairs]
+    group_idxs = [i for g, i in group_pairs]
+    rows = sort_rows(rows, col_index, normalize_sort(sort))
 
-    if group_idx is None:
+    def subtotal_of(grows):
+        sub = {}
+        for c, f in band_field_by_col.items():
+            idx = col_index.get(f)
+            if idx is None:
+                continue
+            total, seen = 0, False
+            for row in grows:
+                cv = _xl_coerce(row[idx] if idx < len(row) else None)
+                if is_number(cv):
+                    total += cv
+                    seen = True
+            if seen:
+                sub[c] = total
+        return sub
+
+    if not group_idxs:
         flow = new_flow()
         emit_rows(flow, top_rows, None, False)
         emit_band(flow, rows)
         emit_rows(flow, bottom_rows, None, False)
         story.append(flow_to_table(flow))
-    else:
-        groups = {}
-        order = []
-        for row in (rows or []):
-            key = row[group_idx] if group_idx < len(row) else None
-            if key not in groups:
-                groups[key] = []
-                order.append(key)
-            groups[key].append(row)
-
-        if output_mode == "bursting":
-            # One group per page.
-            if not order:
-                flow = new_flow()
-                emit_rows(flow, top_rows, None, False)
-                emit_band(flow, [])
-                emit_rows(flow, bottom_rows, None, False)
-                story.append(flow_to_table(flow))
-            for gi, key in enumerate(order):
-                if gi > 0:
-                    story.append(PageBreak())
-                flow = new_flow()
-                emit_rows(flow, top_rows, None, False)
-                emit_band(flow, groups[key])
-                emit_rows(flow, bottom_rows, None, False)
-                story.append(flow_to_table(flow))
-        else:
-            # Combined: group header + band + subtotal, then grand total.
+    elif output_mode == "bursting":
+        # One unique combination of all group fields per page.
+        order, groups = composite_partition(rows, group_idxs)
+        if not order:
             flow = new_flow()
             emit_rows(flow, top_rows, None, False)
-            grand = {c: 0 for c in band_field_by_col}
-            grand_has = {c: False for c in band_field_by_col}
-            for key in order:
-                grows = groups[key]
-                emit_group_header(flow, key)
-                emit_band(flow, grows)
-                sub = {}
-                for c, f in band_field_by_col.items():
-                    idx = col_index.get(f)
-                    if idx is None:
-                        continue
-                    total, seen = 0, False
-                    for row in grows:
-                        v = row[idx] if idx < len(row) else None
-                        cv = _xl_coerce(v)
-                        if is_number(cv):
-                            total += cv
-                            seen = True
-                    if seen:
-                        sub[c] = total
-                        grand[c] += total
-                        grand_has[c] = True
-                emit_total_row(flow, "Subtotal ({})".format(
-                    "" if key is None else key), sub)
-            grand_sums = {c: grand[c] for c in grand if grand_has[c]}
-            emit_total_row(flow, "Grand Total", grand_sums)
+            emit_band(flow, [])
             emit_rows(flow, bottom_rows, None, False)
             story.append(flow_to_table(flow))
+        for gi, key in enumerate(order):
+            if gi > 0:
+                story.append(PageBreak())
+            flow = new_flow()
+            label = " · ".join(
+                "{}: {}".format(group_fields[i], "" if k is None else k)
+                for i, k in enumerate(key))
+            emit_group_header(flow, label)
+            emit_rows(flow, top_rows, None, False)
+            emit_band(flow, groups[key])
+            emit_rows(flow, bottom_rows, None, False)
+            story.append(flow_to_table(flow))
+    elif output_mode == "nested":
+        # Nested hierarchy: header + subtotal at every level, grand total last.
+        flow = new_flow()
+        emit_rows(flow, top_rows, None, False)
+
+        def emit_level(subset, level):
+            order, groups = partition_rows(subset, group_idxs[level])
+            is_leaf = level == len(group_idxs) - 1
+            for key in order:
+                grows = groups[key]
+                indent = "    " * level
+                emit_group_header(flow, "{}{}: {}".format(
+                    indent, group_fields[level], "" if key is None else key))
+                if is_leaf:
+                    emit_band(flow, grows)
+                else:
+                    emit_level(grows, level + 1)
+                emit_total_row(flow, "{}Subtotal · {}: {}".format(
+                    indent, group_fields[level], "" if key is None else key),
+                    subtotal_of(grows))
+
+        emit_level(rows, 0)
+        emit_total_row(flow, "Grand Total", subtotal_of(rows))
+        emit_rows(flow, bottom_rows, None, False)
+        story.append(flow_to_table(flow))
+    else:
+        # Combined: one header + band + subtotal per unique combination of the
+        # group fields, then a grand total.
+        order, groups = composite_partition(rows, group_idxs)
+        flow = new_flow()
+        emit_rows(flow, top_rows, None, False)
+        for key in order:
+            grows = groups[key]
+            label = " · ".join(
+                "{}: {}".format(group_fields[i], "" if k is None else k)
+                for i, k in enumerate(key))
+            emit_group_header(flow, label)
+            emit_band(flow, grows)
+            emit_total_row(flow, "Subtotal", subtotal_of(grows))
+        emit_total_row(flow, "Grand Total", subtotal_of(rows))
+        emit_rows(flow, bottom_rows, None, False)
+        story.append(flow_to_table(flow))
 
     if not story:
         story.append(Paragraph("No data", para_style(False, "left", 10, None)))

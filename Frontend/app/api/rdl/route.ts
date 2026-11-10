@@ -16,8 +16,8 @@ import { getIdentity } from "../../../lib/identity";
 
 const FUNCTION_URL =
   process.env.AZURE_FUNCTION_URL ||
- "http://localhost:7071/api/http_trigger";
-  //"https://mi-func-report-tool-eyavfjh8guencmfj.southeastasia-01.azurewebsites.net/api/http_trigger";
+ //"http://localhost:7071/api/http_trigger";
+  "https://mi-func-report-tool-eyavfjh8guencmfj.southeastasia-01.azurewebsites.net/api/http_trigger";
 const FUNCTION_KEY = process.env.AZURE_FUNCTION_KEY || "";
 
 type UserInput = {
@@ -108,7 +108,14 @@ export async function POST(req: NextRequest) {
     try {
       json = JSON.parse(text);
     } catch {
-      json = { ok: false, error: "Function returned non-JSON", details: text };
+      // Include the HTTP status + a body snippet so failures are diagnosable
+      // (e.g. a 301/404 from hitting the function over http:// instead of https).
+      const snippet = text ? text.slice(0, 300) : "(empty body)";
+      json = {
+        ok: false,
+        error: `Function returned non-JSON (HTTP ${upstream.status})`,
+        details: snippet,
+      };
     }
     return NextResponse.json(json, { status: upstream.status });
   } catch (err) {

@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import QueryBuilderModal from "./querybuilder/QueryBuilderModal";
+import SqlEditor from "./SqlEditor";
 
 interface Props {
   sql: string;
@@ -16,6 +17,10 @@ interface Props {
   /** DB + tenant to seed the visual query builder's schema load. */
   dbType?: string;
   tenant?: string;
+  /** When true, the Excel + SQL panels fold into a one-line summary bar. */
+  collapsed?: boolean;
+  /** Toggle the collapsed state (expand to edit, collapse to reclaim space). */
+  onToggleCollapse?: () => void;
 }
 
 const ACCEPT = ".xlsx,.xls,.csv,.xlsm,.tsv,.pdf";
@@ -31,6 +36,8 @@ export default function BuildStep({
   fields = [],
   dbType,
   tenant,
+  collapsed = false,
+  onToggleCollapse,
 }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
@@ -40,7 +47,9 @@ export default function BuildStep({
     if (files && files[0]) setFile(files[0]);
   };
 
-  const canBuild = !!file && sql.trim().length > 0 && !loading;
+  // The SQL query is optional — an uploaded file alone is enough to build the
+  // sketch and continue to mapping.
+  const canBuild = !!file && !loading;
 
   // Returned-column chips: anything starting with "@" is a SQL parameter.
   const columns = fields.filter((f) => !f.startsWith("@"));
@@ -48,14 +57,63 @@ export default function BuildStep({
 
   const hint = !file
     ? "Upload an Excel sketch to begin"
-    : sql.trim().length === 0
-    ? "Enter a SQL query to continue"
     : rebuild
     ? "Sketch ready — map your columns below, or rebuild after changes"
+    : sql.trim().length === 0
+    ? "Ready — continue with just the sketch, or add a SQL query first"
     : "Next: match the sketch columns to your query columns";
+
+  // Collapsed view: once a sketch is built, the inputs fold into a slim bar so
+  // the map area below gets the full width. Click "Expand" to edit & rebuild.
+  if (collapsed) {
+    return (
+      <>
+        <div className="build-collapsed">
+          <span className="bc-step">1–2 · Sketch &amp; Query</span>
+          <span className="bc-file" title={file?.name}>
+            <span className="bc-ico">📄</span>
+            {file?.name || "workbook"}
+          </span>
+          {columns.length > 0 && (
+            <span className="bc-pill">
+              {columns.length} column{columns.length === 1 ? "" : "s"}
+            </span>
+          )}
+          {sql.trim().length > 0 && <span className="bc-pill bc-sql">SQL</span>}
+          <div className="grow" />
+          <button
+            type="button"
+            className="btn-ghost bc-expand"
+            onClick={onToggleCollapse}
+          >
+            Expand ▾
+          </button>
+        </div>
+
+        <QueryBuilderModal
+          open={qbOpen}
+          onClose={() => setQbOpen(false)}
+          onInsert={setSql}
+          dbType={dbType}
+          tenant={tenant}
+        />
+      </>
+    );
+  }
 
   return (
     <>
+      {onToggleCollapse && (
+        <div className="build-collapsebar">
+          <button
+            type="button"
+            className="btn-ghost bc-expand"
+            onClick={onToggleCollapse}
+          >
+            Collapse ▴
+          </button>
+        </div>
+      )}
       <div className="grid-2">
         {/* --- Excel sketch --- */}
         <section className="panel">
@@ -124,7 +182,8 @@ export default function BuildStep({
         <section className="panel">
           <div className="panel-head">
             <span className="panel-title">
-              2 · <b>SQL Query</b>
+              2 · <b>SQL Query</b>{" "}
+              <span style={{ opacity: 0.55, fontWeight: 400 }}>· optional</span>
             </span>
             <div className="sqltoggle">
               <button type="button" className="on">
@@ -136,12 +195,10 @@ export default function BuildStep({
             </div>
           </div>
           <div className="panel-body">
-            <textarea
-              className="sql"
-              spellCheck={false}
-              placeholder={"SELECT … FROM …"}
+            <SqlEditor
               value={sql}
-              onChange={(e) => setSql(e.target.value)}
+              onChange={setSql}
+              placeholder={"SELECT … FROM …"}
             />
 
             {fields.length > 0 && (

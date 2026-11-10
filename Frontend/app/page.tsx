@@ -12,6 +12,8 @@ import {
   ExcelResponse,
   MatrixConfig,
   HeaderFooterBox,
+  SortField,
+  OutputMode,
   emptyMatrix,
 } from "../lib/types";
 import {
@@ -52,6 +54,25 @@ function prettifyFileName(name?: string): string {
   );
 }
 
+/**
+ * Clean base name for a download. Downloads should read as just the report
+ * name (the backend appends the date-time). Strips the extension, the storage
+ * blob prefix (`<timestamp>-<uuid>-`), and any leftover storage gunk that got
+ * merged into the name (e.g. a trailing "_Copy20261110194539a10b…").
+ */
+function cleanBaseName(raw?: string): string {
+  if (!raw) return "report";
+  let s = prettifyFileName(raw); // drop <timestamp>-<uuid>- blob prefix
+  s = s.replace(/\.[A-Za-z0-9]+$/i, ""); // drop extension
+  // A "_Copy"/"-Copy"/"Copy" followed by a long digit/hex run is the blob
+  // prefix that the backend's safe_field_name merged in — strip from there on.
+  s = s.replace(/[ _-]?Copy[-_ ]?\d{4,}.*$/i, "");
+  // Any remaining long digit+hex tail left by the blob name.
+  s = s.replace(/[ _-]?\d{12,}[0-9a-f ]*$/i, "");
+  s = s.replace(/[ _-]+$/g, "").trim();
+  return s || "report";
+}
+
 export default function Page() {
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -73,15 +94,20 @@ export default function Page() {
   const [orientation, setOrientation] = useState<"portrait" | "landscape">(
     "portrait"
   );
-  // Excel grouping: group result rows by a field, output combined (one grouped
-  // sheet with subtotals) or bursting (one sheet per group). "" = no grouping.
-  const [groupBy, setGroupBy] = useState("");
-  const [outputMode, setOutputMode] = useState<"combined" | "bursting">(
-    "combined"
-  );
+  // Data-export grouping + sorting. Group result rows by several fields in
+  // order; sort by several fields (asc/desc). OutputMode picks how groups are
+  // rendered: nested subtotals, one subtotal per combination, or one sheet/page
+  // per combination. Empty groupFields = no grouping (flat table).
+  const [groupFields, setGroupFields] = useState<string[]>([]);
+  const [sortFields, setSortFields] = useState<SortField[]>([]);
+  const [outputMode, setOutputMode] = useState<OutputMode>("combined");
 
   const [file, setFile] = useState<File | null>(null);
   const [sql, setSql] = useState("");
+  // Once a sketch builds, the Excel + SQL inputs collapse into a compact summary
+  // bar so the map area gets the full width. The user can expand them again to
+  // tweak the file/query and rebuild.
+  const [buildCollapsed, setBuildCollapsed] = useState(false);
 
   // When returning from the full-page query builder, pick up the built SQL.
   useEffect(() => {
@@ -142,6 +168,7 @@ export default function Page() {
       setBindings({});
       setMatrix(emptyMatrix());
       setHeaderBoxes([]);
+      setBuildCollapsed(true); // fold the inputs away now that mapping can begin
       {
         // Prefer the clean name of the file the user actually picked. The
         // backend's data.fileName is the blob name (timestamp + GUID prefix),
@@ -228,14 +255,15 @@ export default function Page() {
         UserInput: {
           Query: sql,
           Params: params,
-          FileName: (sketch?.baseName || "query-data") + ".xlsx",
+          FileName: cleanBaseName(file?.name || sketch?.baseName) + ".xlsx",
           // Send the sketch layout so the export mirrors the uploaded template
           // (static header rows + repeating detail band). The backend falls
           // back to a flat column/row dump when no sketch/bindings are present.
           Sketch: sketch ?? undefined,
           Bindings: bindings,
           Fields: fields,
-          GroupBy: groupBy || undefined,
+          GroupBy: groupFields,
+          Sort: sortFields,
           OutputMode: outputMode,
           // User-sketched header/footer text boxes, same as the RDL generator.
           Header: headerBoxes,
@@ -302,14 +330,15 @@ export default function Page() {
         UserInput: {
           Query: sql,
           Params: params,
-          FileName: (sketch?.baseName || "query-data") + ".pdf",
+          FileName: cleanBaseName(file?.name || sketch?.baseName) + ".pdf",
           // Same sketch layout + bindings as the Excel export, so the PDF
           // mirrors the uploaded template. Falls back to a flat column/row
           // dump when no sketch/bindings are present.
           Sketch: sketch ?? undefined,
           Bindings: bindings,
           Fields: fields,
-          GroupBy: groupBy || undefined,
+          GroupBy: groupFields,
+          Sort: sortFields,
           OutputMode: outputMode,
           // Portrait/landscape toggle shared with the RDL generator.
           Orientation: orientation,
@@ -464,6 +493,8 @@ export default function Page() {
           fields={fields}
           dbType={dbType}
           tenant={tenantCode}
+          collapsed={buildCollapsed}
+          onToggleCollapse={() => setBuildCollapsed((c) => !c)}
         />
 
         {status &&
@@ -512,10 +543,10 @@ export default function Page() {
               loading={loading}
               exporting={exporting}
               pdfExporting={pdfExporting}
-              status={status}
-              hasSql={!!sql.trim()}
-              groupBy={groupBy}
-              setGroupBy={setGroupBy}
+              groupFields={groupFields}
+              setGroupFields={setGroupFields}
+              sortFields={sortFields}
+              setSortFields={setSortFields}
               outputMode={outputMode}
               setOutputMode={setOutputMode}
               matrix={matrix}

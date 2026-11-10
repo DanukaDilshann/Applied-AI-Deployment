@@ -22,6 +22,14 @@
   --bind: #2563eb;
   --tint-accent: rgba(37, 99, 235, 0.1);
   --tint-danger: rgba(196, 75, 66, 0.1);
+  /* SQL syntax-highlight palette (light) */
+  --sql-k: #0e7490;  /* keywords */
+  --sql-s: #b45309;  /* strings */
+  --sql-n: #0f766e;  /* numbers */
+  --sql-f: #7c3aed;  /* functions */
+  --sql-c: #94a3b8;  /* comments */
+  --sql-v: #c2410c;  /* @variables */
+  --sql-p: #64748b;  /* punctuation */
   --radius: 14px;
   --radius-sm: 10px;
   --radius-pill: 999px;
@@ -243,6 +251,73 @@ select {
   border-color: var(--accent-2);
 }
 
+/* ---- SQL editor with live syntax highlighting (textarea over <pre>) ---- */
+.sqlwrap {
+  position: relative;
+  width: 100%;
+  background: var(--panel);
+  border-radius: var(--radius);
+}
+/* Shared metrics so the colored layer lines up under the typed text. */
+.sqlwrap .sql-input,
+.sqlwrap .sqlhl,
+.sqlwrap .sqlhl code {
+  font-family: ui-monospace, "Cascadia Code", "SF Mono", Consolas,
+    "Liberation Mono", Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.7;
+  letter-spacing: 0;
+  tab-size: 2;
+}
+.sqlwrap .sql-input {
+  position: relative;
+  z-index: 1;
+  display: block;
+  margin: 0;
+  color: transparent;            /* text is painted by the <pre> below */
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--ink);       /* keep the caret visible */
+  background: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  overflow: auto;
+}
+.sqlwrap .sql-input::selection {
+  background: var(--tint-accent);
+  -webkit-text-fill-color: transparent;
+}
+.sqlwrap .sql-input::placeholder {
+  color: var(--ink-faint);
+  -webkit-text-fill-color: var(--ink-faint);
+}
+.sqlhl {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid transparent;  /* match textarea border box for alignment */
+  border-radius: var(--radius);
+  overflow: hidden;               /* scroll is driven by the textarea */
+  pointer-events: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  color: var(--ink);
+  background: transparent;
+}
+.sqlhl code {
+  font: inherit;
+  white-space: inherit;
+  overflow-wrap: inherit;
+}
+.sqlhl-k { color: var(--sql-k); font-weight: 600; }
+.sqlhl-s { color: var(--sql-s); }
+.sqlhl-n { color: var(--sql-n); }
+.sqlhl-f { color: var(--sql-f); }
+.sqlhl-c { color: var(--sql-c); font-style: italic; }
+.sqlhl-v { color: var(--sql-v); }
+.sqlhl-p { color: var(--sql-p); }
+
 /* ---------- Buttons ---------- */
 .btn {
   background: var(--btn);
@@ -428,6 +503,83 @@ td.bound {
   background: var(--tint-accent);
   color: var(--bind);
   font-weight: 700;
+}
+
+/* ---- Excel-style row/column handles (gutter + header) ---- */
+table.sketch col.gutter-col {
+  width: 40px;
+}
+/* Keep the header row and the left gutter pinned while the table scrolls. */
+table.sketch thead th.sk-colhead,
+table.sketch thead th.sk-corner {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+table.sketch tbody th.sk-rowhead {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+}
+table.sketch th.sk-corner {
+  left: 0;
+  z-index: 4;
+}
+table.sketch th.sk-colhead,
+table.sketch th.sk-rowhead,
+table.sketch th.sk-corner {
+  background: var(--chip);
+  border: 1px solid var(--line);
+  color: var(--ink-faint);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  padding: 3px 4px;
+  user-select: none;
+  cursor: pointer;
+}
+table.sketch th.sk-corner {
+  cursor: default;
+}
+table.sketch th.sk-colhead:hover,
+table.sketch th.sk-rowhead:hover {
+  background: var(--tint-accent);
+  color: var(--ink);
+}
+table.sketch th.sk-colhead.active,
+table.sketch th.sk-rowhead.active {
+  background: var(--accent-2);
+  color: #fff;
+}
+
+/* Selection action bar above the sketch (shown when rows/cols are picked). */
+.sel-actionbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0;
+  padding: 7px 12px;
+  border: 1px solid var(--accent-2);
+  border-radius: var(--radius);
+  background: var(--tint-accent);
+}
+.sel-actionbar__label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.btn-danger-sm {
+  border: 1px solid var(--danger);
+  background: var(--danger);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.btn-danger-sm:hover {
+  filter: brightness(1.08);
 }
 .bound-value {
   display: inline-block;
@@ -636,10 +788,69 @@ td.bound {
 }
 .rdl-actions {
   display: flex;
-  gap: 12px;
+  gap: 10px;
   justify-content: flex-end;
   margin-top: 18px;
   flex-wrap: wrap;
+}
+
+/* ---- Refined, compact action buttons (RDL / Excel / PDF) ----
+   Smaller footprint, a soft tinted fill with a matching accent border, and a
+   subtle lift on hover. The primary (Generate RDL) keeps the accent fill; the
+   two data exports read as quieter, outlined companions. */
+.rdl-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  line-height: 1;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  box-shadow: none;
+  transition: background 0.15s ease, border-color 0.15s ease,
+    transform 0.05s ease, box-shadow 0.15s ease;
+}
+.rdl-actions .btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+/* Primary — Generate & download RDL */
+.rdl-actions .btn:not(.btn-excel):not(.btn-pdf) {
+  background: var(--btn);
+  color: var(--btn-ink);
+}
+.rdl-actions .btn:not(.btn-excel):not(.btn-pdf):hover:not(:disabled) {
+  background: var(--btn-hover);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+}
+
+/* Excel — quiet green, tinted fill + green border/text, fills on hover */
+.rdl-actions .btn-excel {
+  background: rgba(31, 122, 68, 0.12);
+  border-color: rgba(31, 122, 68, 0.5);
+  color: #2e9d5b;
+}
+.rdl-actions .btn-excel:hover:not(:disabled) {
+  background: #1f7a44;
+  border-color: #1f7a44;
+  color: #fff;
+  box-shadow: 0 2px 10px rgba(31, 122, 68, 0.28);
+}
+
+/* PDF — quiet red, tinted fill + red border/text, fills on hover */
+.rdl-actions .btn-pdf {
+  background: rgba(180, 35, 24, 0.12);
+  border-color: rgba(180, 35, 24, 0.5);
+  color: #d4584d;
+}
+.rdl-actions .btn-pdf:hover:not(:disabled) {
+  background: #b42318;
+  border-color: #b42318;
+  color: #fff;
+  box-shadow: 0 2px 10px rgba(180, 35, 24, 0.28);
 }
 
 /* ---------- Single-page layout additions ---------- */
@@ -698,48 +909,254 @@ td.bound {
    The minmax(0, 1fr) + min-width:0 is what stops the wide
    table from pushing past the page layout.
    ========================================================= */
+/* The sketch now spans the full page width — SQL fields sit in a horizontal
+   strip above it (.fields-strip) rather than a left pane. */
 .map-grid {
+  display: block;
+}
+
+/* ---- Horizontal SQL-fields strip (above the sketch) ---- */
+.fields-strip {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.fields-strip__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 9px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+.fields-strip__hint {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-faint);
+}
+.fields-strip__scroll {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 132px;
+  overflow-y: auto;
+  padding: 2px;
+}
+/* Chips sit inline in the strip — drop the vertical-list margin and keep each
+   one its natural width. */
+.fields-strip__scroll .field-chip {
+  margin-bottom: 0;
+  flex: 0 0 auto;
+  padding: 7px 11px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+/* ---- Grouping + sorting (compact) ---- */
+.gs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 12px;
+}
+.gs-col {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1 1 320px;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.gs-head {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  margin-right: 2px;
+}
+.gs-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.gs-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 3px 2px 7px;
+  font-size: 11.5px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper-2);
+}
+.gs-chip__n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  margin-right: 1px;
+  font-size: 9.5px;
+  font-weight: 700;
+  border-radius: 999px;
+  background: var(--accent-2);
+  color: #fff;
+}
+.gs-chip__name {
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.gs-mini,
+.gs-x,
+.gs-dir {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  font-size: 9px;
+  line-height: 1;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-faint);
+  cursor: pointer;
+}
+.gs-mini:hover:not(:disabled),
+.gs-x:hover,
+.gs-dir:hover {
+  background: var(--chip);
+  color: var(--ink);
+}
+.gs-mini:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.gs-x:hover {
+  color: var(--danger);
+}
+.gs-dir {
+  width: 18px;
+  font-size: 11px;
+  color: var(--accent-2);
+  font-weight: 700;
+}
+.gs-dir.desc {
+  color: #d4584d;
+}
+.gs-add,
+.gs-mode {
+  font-size: 11.5px;
+  padding: 3px 6px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+.gs-mode {
+  border-style: solid;
+  margin-left: auto;
+}
+.gs-empty {
+  font-size: 11px;
+  color: var(--ink-faint);
+  font-style: italic;
+}
+
+/* ---- Export options popup ---- */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
   display: grid;
-  /* left pane width is adjustable via --fields-w (dragged divider); middle
-     column is the drag handle; right column is the sketch. */
-  grid-template-columns: var(--fields-w, 300px) 8px minmax(0, 1fr);
-  gap: clamp(10px, 1.5vw, 16px);
-  align-items: start;
+  place-items: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.5);
 }
-/* Draggable divider between the SQL-fields pane and the sketch. */
-.map-divider {
-  align-self: stretch;
-  min-height: 140px;
-  cursor: col-resize;
-  border-radius: 5px;
-  background: var(--border, #2a2f3a);
-  position: relative;
-  transition: background 0.15s ease;
+.modal-card {
+  width: 540px;
+  max-width: 100%;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
 }
-.map-divider:hover,
-.map-divider.dragging {
-  background: var(--accent, #4a9eff);
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
 }
-/* grip marks in the centre of the handle */
-.map-divider::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 2px;
-  height: 30px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.4);
-  box-shadow: -3px 0 rgba(255, 255, 255, 0.4), 3px 0 rgba(255, 255, 255, 0.4);
+.modal-title {
+  font-size: 14.5px;
+  font-weight: 700;
 }
-@media (max-width: 900px) {
-  .map-grid {
-    grid-template-columns: 1fr;
-  }
-  .map-divider {
-    display: none;
-  }
+.modal-x {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-faint);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+.modal-x:hover {
+  background: var(--chip);
+  color: var(--ink);
+}
+.modal-body {
+  padding: 14px 16px;
+}
+.modal-note {
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  margin-bottom: 12px;
+}
+.modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--paper-2);
+}
+.modal-foot .btn-primary2 {
+  margin-left: 0;
+}
+/* In the popup the group + sort boxes stack full-width. */
+.gs--modal {
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+}
+.gs--modal .gs-col {
+  flex: 1 1 auto;
+  width: 100%;
 }
 
 /* let the sketch column shrink so its inner scroller can scroll */
@@ -865,6 +1282,14 @@ table.sketch {
     --bind: #4a9eff;         /* bound-cell text */
     --tint-accent: rgba(74, 158, 255, 0.16);
     --tint-danger: rgba(217, 107, 107, 0.18);
+    /* SQL syntax-highlight palette (dark) */
+    --sql-k: #4ec9d4;  /* keywords — cyan */
+    --sql-s: #e0a35e;  /* strings — amber */
+    --sql-n: #7fd6a3;  /* numbers — green */
+    --sql-f: #c6a0ec;  /* functions — purple */
+    --sql-c: #6b7078;  /* comments — muted */
+    --sql-v: #e0a35e;  /* @variables */
+    --sql-p: #9aa0ab;  /* punctuation */
   }
 
   :root:not([data-theme="light"]) .logo-light { display: none; }
@@ -896,6 +1321,14 @@ table.sketch {
   --bind: #4a9eff;
   --tint-accent: rgba(74, 158, 255, 0.16);
   --tint-danger: rgba(217, 107, 107, 0.18);
+  /* SQL syntax-highlight palette (dark) */
+  --sql-k: #4ec9d4;
+  --sql-s: #e0a35e;
+  --sql-n: #7fd6a3;
+  --sql-f: #c6a0ec;
+  --sql-c: #6b7078;
+  --sql-v: #e0a35e;
+  --sql-p: #9aa0ab;
 }
 :root[data-theme="dark"] .logo-light { display: none; }
 :root[data-theme="dark"] .logo-dark { display: block; }
@@ -925,6 +1358,13 @@ table.sketch {
   --bind: #2563eb;
   --tint-accent: rgba(37, 99, 235, 0.1);
   --tint-danger: rgba(196, 75, 66, 0.1);
+  --sql-k: #0e7490;
+  --sql-s: #b45309;
+  --sql-n: #0f766e;
+  --sql-f: #7c3aed;
+  --sql-c: #94a3b8;
+  --sql-v: #c2410c;
+  --sql-p: #64748b;
 }
 :root[data-theme="light"] .logo-light { display: block; }
 :root[data-theme="light"] .logo-dark { display: none; }
@@ -1047,6 +1487,81 @@ td.role-header.role-data { outline: 2px solid #b1553d; }
   background: var(--paper-2);
   padding: 12px;
   margin-bottom: 14px;
+}
+
+/* Logo + header-text-box tools sit on one row: a compact logo slot on the
+   left, the (wider) text-box creator on the right. */
+.hf-row-split {
+  display: flex;
+  gap: 12px;
+  align-items: stretch;
+  flex-wrap: wrap;
+}
+.hf-row-split > .hf-toolbox {
+  margin-bottom: 14px;
+}
+.hf-row-split > .hf-toolbox:first-child {
+  flex: 0 0 auto; /* logo — compact fixed width */
+  width: 210px;
+}
+.hf-row-split > .hf-toolbox:last-child {
+  flex: 1 1 320px; /* text boxes — take the rest */
+  min-width: 0;
+}
+/* Logo area: a full-width upload slot with a small Remove under it. */
+.logo-area {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 8px;
+}
+/* Clickable logo slot: the upload target and the preview in one. */
+.logo-slot {
+  width: 100%;
+  height: 58px;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 1px dashed var(--line-strong);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.logo-slot:hover:not(:disabled) {
+  border-color: var(--accent-2);
+  background: var(--tint-accent);
+}
+.logo-slot:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+.logo-slot img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.logo-slot-ph {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+.logo-remove {
+  align-self: flex-start;
+  font-size: 11px;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+.logo-remove:hover {
+  border-color: var(--danger);
+  color: var(--danger);
 }
 .hf-toolbox-hint {
   margin-left: 8px;
@@ -1522,23 +2037,55 @@ select optgroup {
 
 /* ---- Bottom action bar ---- */
 .actionbar {
-  display: flex; align-items: center; gap: 16px;
-  margin-top: 22px; padding: 16px clamp(14px, 3vw, 24px);
-  border-top: 1px solid var(--line);
+  display: flex; align-items: center; gap: 12px;
+  margin-top: 14px; padding: 8px 12px;
+  border: 1px solid var(--line);
   background: var(--paper-2);
   border-radius: var(--radius);
   flex-wrap: wrap;
 }
-.actionbar .hint { color: var(--ink-soft); font-size: 13px; }
+.actionbar .hint { color: var(--ink-soft); font-size: 12px; }
 .btn-primary2 {
   margin-left: auto;
-  background: var(--btn); color: #fff; border: none; border-radius: 10px;
-  padding: 11px 22px; font-size: 13.5px; font-weight: 700;
-  display: inline-flex; align-items: center; gap: 8px;
-  box-shadow: 0 4px 16px rgba(241, 96, 18, 0.3);
+  background: var(--btn); color: #fff; border: none; border-radius: 8px;
+  padding: 7px 15px; font-size: 12.5px; font-weight: 600;
+  display: inline-flex; align-items: center; gap: 6px;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
 }
-.btn-primary2:hover:not(:disabled) { background: var(--btn-hover); }
+.btn-primary2:hover:not(:disabled) {
+  background: var(--btn-hover);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+}
 .btn-primary2:disabled { opacity: 0.5; cursor: not-allowed; box-shadow: none; }
+
+/* ---- Collapsed build summary (folds Excel + SQL once a sketch exists) ---- */
+.build-collapsed {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  background: var(--paper-2);
+  border-radius: var(--radius);
+  flex-wrap: wrap;
+}
+.build-collapsed .bc-step {
+  font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+  text-transform: uppercase; color: var(--ink-faint);
+}
+.build-collapsed .bc-file {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12.5px; font-weight: 600; color: var(--ink);
+  max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.build-collapsed .bc-ico { font-size: 13px; }
+.build-collapsed .bc-pill {
+  font-size: 11px; font-weight: 600; color: var(--ink-soft);
+  padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--chip);
+}
+.build-collapsed .bc-pill.bc-sql { color: var(--accent-2); }
+.build-collapsed .grow { flex: 1 1 auto; }
+.bc-expand { font-size: 12px; padding: 5px 12px; }
+.build-collapsebar { display: flex; justify-content: flex-end; margin-bottom: 8px; }
 
 /* ---- Simple matrix picker (crosstab in a few dropdowns) ---- */
 .matrix-simple {

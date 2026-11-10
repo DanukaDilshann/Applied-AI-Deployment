@@ -8,7 +8,8 @@ import { getIdentity } from "../../../lib/identity";
 // browser body), so a client can't act on another tenant's logo.
 
 const FUNCTION_URL =
-  process.env.AZURE_FUNCTION_URL || "http://localhost:7071/api/http_trigger";
+  process.env.AZURE_FUNCTION_URL ||
+  "https://mi-func-report-tool-eyavfjh8guencmfj.southeastasia-01.azurewebsites.net/api/http_trigger";
 const FUNCTION_KEY = process.env.AZURE_FUNCTION_KEY || "";
 
 async function callFunction(
@@ -46,7 +47,12 @@ async function callFunction(
     try {
       json = JSON.parse(text);
     } catch {
-      json = { ok: false, error: "Function returned non-JSON", details: text };
+      const snippet = text ? text.slice(0, 300) : "(empty body)";
+      json = {
+        ok: false,
+        error: `Function returned non-JSON (HTTP ${upstream.status})`,
+        details: snippet,
+      };
     }
     return NextResponse.json(json, { status: upstream.status });
   } catch (err) {

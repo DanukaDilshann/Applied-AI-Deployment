@@ -98,6 +98,21 @@ export const emptyMatrix = (): MatrixConfig => ({
 });
 
 // ---------------------------------------------------------------------------
+// Excel/PDF grouping + sorting (data exports). A report can be grouped by
+// several fields in order, and sorted by several fields each ascending or
+// descending. `OutputMode` chooses how groups are rendered.
+// ---------------------------------------------------------------------------
+export type SortDir = "asc" | "desc";
+export interface SortField {
+  field: string;
+  dir: SortDir;
+}
+// nested   -> a header + subtotal at every group level + a grand total
+// combined -> one header + subtotal per unique combination of the group fields
+// bursting -> one sheet (Excel) / page (PDF) per combination
+export type OutputMode = "nested" | "combined" | "bursting";
+
+// ---------------------------------------------------------------------------
 // Header / footer text boxes — free-floating labels sketched above/below the
 // table (e.g. report title, "Page X of Y"). Positioned by drag, by the L/C/R
 // alignment buttons, or snapped to a table column boundary.
