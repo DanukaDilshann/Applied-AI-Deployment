@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "generatedAt": "2026-11-04T06:50:40.717Z",
+  "queryCount": 1,
+  "edges": [
+    {
+      "leftTable": "MI_Employer_Employee",
+      "leftColumn": "EmployeeCode",
+      "rightTable": "MI_ONTIME_Attendance",
+      "rightColumn": "EmployeeCode",
+      "joinType": "LEFT",
+      "occurrences": 1,
+      "confidence": 0.52,
+      "sources": [
+        "sql"
+      ]
+    },
+    {
+      "leftTable": "MI_ONTIME_Attendance",
+      "leftColumn": "LeaveTypeCode",
+      "rightTable": "MI_ONTIME_LeaveType",
+      "rightColumn": "LeaveTypeCode",
+      "joinType": "INNER",
+      "occurrences": 1,
+      "confidence": 0.52,
+      "sources": [
+        "sql"
+      ]
+    }
+  ]
+}
