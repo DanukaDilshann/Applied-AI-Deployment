@@ -63,30 +63,20 @@ export default function BuildStep({
     ? "Ready — continue with just the sketch, or add a SQL query first"
     : "Next: match the sketch columns to your query columns";
 
-  // Collapsed view: once a sketch is built, the inputs fold into a slim bar so
-  // the map area below gets the full width. Click "Expand" to edit & rebuild.
+  // Collapsed view: once a sketch is built, the whole inputs block is hidden and
+  // only a small corner button remains to bring it back.
   if (collapsed) {
     return (
       <>
-        <div className="build-collapsed">
-          <span className="bc-step">1–2 · Sketch &amp; Query</span>
-          <span className="bc-file" title={file?.name}>
-            <span className="bc-ico">📄</span>
-            {file?.name || "workbook"}
-          </span>
-          {columns.length > 0 && (
-            <span className="bc-pill">
-              {columns.length} column{columns.length === 1 ? "" : "s"}
-            </span>
-          )}
-          {sql.trim().length > 0 && <span className="bc-pill bc-sql">SQL</span>}
-          <div className="grow" />
+        <div className="build-collapsebar">
           <button
             type="button"
-            className="btn-ghost bc-expand"
+            className="bc-toggle"
             onClick={onToggleCollapse}
+            title="Show the Excel sketch & SQL query"
           >
-            Expand ▾
+            <span className="bc-toggle-ico">⤢</span>
+            Sketch &amp; query
           </button>
         </div>
 
@@ -103,14 +93,18 @@ export default function BuildStep({
 
   return (
     <>
-      {onToggleCollapse && (
+      {/* The collapse button only appears once there's a built sketch to go back
+          to — never on the very first (pre-build) view. */}
+      {onToggleCollapse && rebuild && (
         <div className="build-collapsebar">
           <button
             type="button"
-            className="btn-ghost bc-expand"
+            className="bc-toggle"
             onClick={onToggleCollapse}
+            title="Hide the Excel sketch & SQL query"
           >
-            Collapse ▴
+            <span className="bc-toggle-ico">⤡</span>
+            Collapse
           </button>
         </div>
       )}

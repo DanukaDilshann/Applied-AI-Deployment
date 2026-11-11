@@ -10,10 +10,13 @@ import {
   BuildResponse,
   GenerateResponse,
   ExcelResponse,
+  PreviewResponse,
   MatrixConfig,
   HeaderFooterBox,
   SortField,
   OutputMode,
+  ReportParam,
+  ReportParamType,
   emptyMatrix,
 } from "../lib/types";
 import {
@@ -26,7 +29,38 @@ import {
 } from "../lib/sketch";
 import BuildStep from "../components/BuildStep";
 import MapStep from "../components/MapStep";
+import ReportParamsPanel from "../components/ReportParamsPanel";
 import ThemeToggle from "../components/ThemeToggle";
+
+// Turn a bare @param name into a readable prompt (FromDate -> "From date").
+function humanizeParam(name: string): string {
+  const s = name
+    .replace(/[_]+/g, " ")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : name;
+}
+
+// Best-effort type guess from the name; the user can override in the panel.
+function guessParamType(name: string): ReportParamType {
+  const n = name.toLowerCase();
+  if (/^(is|has|allow|active|enabled)|flag$/.test(n)) return "Boolean";
+  if (/(^|_)(year|yr)$/.test(n)) return "Number";
+  if (/date|day|from|to|start|end|period|month/.test(n)) return "Date";
+  return "Text"; // codes/numbers are ambiguous — Text is the safe default
+}
+
+function defaultParamFor(name: string): ReportParam {
+  return {
+    name,
+    type: guessParamType(name),
+    prompt: humanizeParam(name),
+    defaultValue: "",
+    nullable: true,
+  };
+}
 
 type Status =
   | {
@@ -77,13 +111,6 @@ export default function Page() {
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [pdfExporting, setPdfExporting] = useState(false);
-  // `kind` records which export the parameter prompt should run on submit, so
-  // the same dialog serves both the Excel and PDF exports.
-  const [paramPrompt, setParamPrompt] = useState<{
-    names: string[];
-    values: Record<string, string>;
-    kind: "excel" | "pdf";
-  } | null>(null);
   const [status, setStatus] = useState<Status>(null);
 
   // Identity now comes from the logged-in MiHCM session. Only DBType (which
@@ -101,6 +128,14 @@ export default function Page() {
   const [groupFields, setGroupFields] = useState<string[]>([]);
   const [sortFields, setSortFields] = useState<SortField[]>([]);
   const [outputMode, setOutputMode] = useState<OutputMode>("combined");
+  // Report parameters, kept in sync with the @params in the SQL. Non-empty =>
+  // the generated RDL prompts the viewer (dynamic report).
+  const [reportParams, setReportParams] = useState<ReportParam[]>([]);
+
+  // Live data preview (shown in the Preview popup before downloading).
+  const [previewData, setPreviewData] = useState<PreviewResponse | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
 
   const [file, setFile] = useState<File | null>(null);
   const [sql, setSql] = useState("");
@@ -121,6 +156,31 @@ export default function Page() {
       /* ignore */
     }
   }, []);
+
+  // Keep the report-parameter list in sync with the @params in the SQL: add
+  // newly-typed ones (with a guessed type/prompt), drop removed ones, and keep
+  // the user's edits for params that are still present.
+  useEffect(() => {
+    const detected = findSqlParams(sql).map((p) => p.replace(/^@/, ""));
+    setReportParams((prev) => {
+      const byName = new Map(prev.map((p) => [p.name.toLowerCase(), p]));
+      const next = detected.map(
+        (name) => byName.get(name.toLowerCase()) ?? defaultParamFor(name)
+      );
+      const unchanged =
+        next.length === prev.length && next.every((p, i) => p === prev[i]);
+      return unchanged ? prev : next;
+    });
+  }, [sql]);
+
+  // Status now shows as a floating toast popup — auto-dismiss it after a short
+  // while (errors linger a touch longer so they can be read).
+  useEffect(() => {
+    if (!status) return;
+    const ms = status.kind === "err" ? 7000 : 4500;
+    const t = setTimeout(() => setStatus(null), ms);
+    return () => clearTimeout(t);
+  }, [status]);
 
   const [sketch, setSketch] = useState<Sketch | null>(null);
   const [bindings, setBindings] = useState<Bindings>({});
@@ -222,6 +282,14 @@ export default function Page() {
           Matrix: matrix.enabled ? matrix : null,
           Header: headerBoxes,
           Orientation: orientation,
+          // Report parameters -> dynamic (prompting) RDL. Empty => static.
+          Parameters: reportParams.map((p) => ({
+            name: p.name,
+            type: p.type,
+            prompt: p.prompt,
+            nullable: p.nullable,
+            default: p.defaultValue,
+          })),
         },
       });
 
@@ -245,6 +313,45 @@ export default function Page() {
     }
   }
 
+  // @name -> UI type map, shared by preview + exports so the backend binds
+  // each parameter value as the right SQL type.
+  function paramTypeMap(): Record<string, string> {
+    return Object.fromEntries(reportParams.map((p) => ["@" + p.name, p.type]));
+  }
+
+  async function runPreview(params: Record<string, string>) {
+    if (!sql.trim()) {
+      setPreviewError("Add a SQL query first.");
+      setPreviewData(null);
+      return;
+    }
+    setPreviewLoading(true);
+    setPreviewError(null);
+    try {
+      const data = await call<PreviewResponse>({
+        InputType: "PreviewData",
+        DBType: dbType,
+        UserInput: {
+          Query: sql,
+          Params: params,
+          ParamTypes: paramTypeMap(),
+          Limit: 500,
+        },
+      });
+      if (!data.ok) {
+        setPreviewError(data.error || "Preview failed");
+        setPreviewData(null);
+        return;
+      }
+      setPreviewData(data);
+    } catch (err) {
+      setPreviewError(err instanceof Error ? err.message : String(err));
+      setPreviewData(null);
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
   async function runExcelExport(params: Record<string, string>) {
     setExporting(true);
     setStatus(null);
@@ -255,6 +362,9 @@ export default function Page() {
         UserInput: {
           Query: sql,
           Params: params,
+          // Per-parameter types (from the Report Parameters panel) so the
+          // backend binds each value as the right SQL type.
+          ParamTypes: paramTypeMap(),
           FileName: cleanBaseName(file?.name || sketch?.baseName) + ".xlsx",
           // Send the sketch layout so the export mirrors the uploaded template
           // (static header rows + repeating detail band). The backend falls
@@ -297,26 +407,6 @@ export default function Page() {
     }
   }
 
-  function handleExportExcel() {
-    if (!sql.trim()) {
-      setStatus({
-        kind: "err",
-        msg: "No SQL query to export. Build or paste a query first.",
-      });
-      return;
-    }
-    // If the query has @parameters, collect their values before running.
-    const names = findSqlParams(sql);
-    if (names.length > 0) {
-      setParamPrompt({
-        names,
-        values: Object.fromEntries(names.map((n) => [n, ""])),
-        kind: "excel",
-      });
-      return;
-    }
-    runExcelExport({});
-  }
 
   async function runPdfExport(params: Record<string, string>) {
     setPdfExporting(true);
@@ -330,6 +420,7 @@ export default function Page() {
         UserInput: {
           Query: sql,
           Params: params,
+          ParamTypes: paramTypeMap(),
           FileName: cleanBaseName(file?.name || sketch?.baseName) + ".pdf",
           // Same sketch layout + bindings as the Excel export, so the PDF
           // mirrors the uploaded template. Falls back to a flat column/row
@@ -372,26 +463,6 @@ export default function Page() {
     } finally {
       setPdfExporting(false);
     }
-  }
-
-  function handleExportPdf() {
-    if (!sql.trim()) {
-      setStatus({
-        kind: "err",
-        msg: "No SQL query to export. Build or paste a query first.",
-      });
-      return;
-    }
-    const names = findSqlParams(sql);
-    if (names.length > 0) {
-      setParamPrompt({
-        names,
-        values: Object.fromEntries(names.map((n) => [n, ""])),
-        kind: "pdf",
-      });
-      return;
-    }
-    runPdfExport({});
   }
 
   // Stepper state. 1 Sketch · 2 Query · 3 Map columns · 4 Generate.
@@ -497,33 +568,13 @@ export default function Page() {
           onToggleCollapse={() => setBuildCollapsed((c) => !c)}
         />
 
-        {status &&
-          (status.kind === "ok" && status.file ? (
-            <div className="status ok status-build" role="status">
-              <span className="status-build__icon" aria-hidden="true">
-                ✓
-              </span>
-              <span className="status-build__text">
-                Sketch built from{" "}
-                <span className="status-build__file" title={status.file}>
-                  {status.file}
-                </span>
-              </span>
-              <span className="status-build__badge">
-                {status.fields ?? 0} field{status.fields === 1 ? "" : "s"}
-              </span>
-            </div>
-          ) : (
-            <div
-              className={"status " + (status.kind === "err" ? "err" : "ok")}
-            >
-              {status.msg}
-            </div>
-          ))}
-
         {/* Mapping appears below once a sketch exists */}
         {sketch && (
           <section className="map-section">
+            <ReportParamsPanel
+              params={reportParams}
+              setParams={setReportParams}
+            />
             <MapStep
               sketch={sketch}
               setSketch={setSketch}
@@ -538,8 +589,13 @@ export default function Page() {
                 setSketch(setCellValue(sketch, r, c, value))
               }
               onGenerate={handleGenerate}
-              onExportExcel={handleExportExcel}
-              onExportPdf={handleExportPdf}
+              reportParams={reportParams}
+              previewData={previewData}
+              previewLoading={previewLoading}
+              previewError={previewError}
+              onRunPreview={(p) => runPreview(p)}
+              onDownloadExcel={(p) => runExcelExport(p)}
+              onDownloadPdf={(p) => runPdfExport(p)}
               loading={loading}
               exporting={exporting}
               pdfExporting={pdfExporting}
@@ -560,102 +616,46 @@ export default function Page() {
         )}
       </main>
 
-      {/* Parameter prompt for Excel export when the query has @parameters */}
-      {paramPrompt && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setParamPrompt(null)}
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,.5)",
-            display: "grid",
-            placeItems: "center",
-            zIndex: 100,
-          }}
-        >
+
+      {/* Floating status toast (top-right). Auto-dismisses; click ✕ to close. */}
+      {status && (
+        <div className="toast-wrap" role="status" aria-live="polite">
           <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: "var(--panel, #0f141b)",
-              color: "var(--text, #e6edf3)",
-              border: "1px solid var(--line, #1f2630)",
-              borderRadius: 12,
-              padding: 20,
-              width: 420,
-              maxWidth: "90vw",
-              boxShadow: "0 12px 40px rgba(0,0,0,.5)",
-            }}
+            className={
+              "toast " + (status.kind === "err" ? "toast--err" : "toast--ok")
+            }
           >
-            <h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 6 }}>
-              Query parameters
-            </h3>
-            <p style={{ fontSize: 13, opacity: 0.7, marginBottom: 16 }}>
-              This query needs values before it can run. Leave a field blank to
-              bind it as <code>NULL</code>.
-            </p>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const values = paramPrompt.values;
-                const kind = paramPrompt.kind;
-                setParamPrompt(null);
-                if (kind === "pdf") {
-                  runPdfExport(values);
-                } else {
-                  runExcelExport(values);
-                }
-              }}
+            <span className="toast__icon" aria-hidden="true">
+              {status.kind === "err" ? "!" : "✓"}
+            </span>
+            <div className="toast__body">
+              {status.kind === "ok" && status.file ? (
+                <>
+                  <div className="toast__title">Sketch built</div>
+                  <div className="toast__text">
+                    from{" "}
+                    <span className="toast__file" title={status.file}>
+                      {status.file}
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <div className="toast__text">{status.msg}</div>
+              )}
+            </div>
+            {status.kind === "ok" && status.file != null && (
+              <span className="toast__badge">
+                {status.fields ?? 0} field{status.fields === 1 ? "" : "s"}
+              </span>
+            )}
+            <button
+              type="button"
+              className="toast__x"
+              aria-label="Dismiss"
+              onClick={() => setStatus(null)}
             >
-              {paramPrompt.names.map((n) => (
-                <label key={n} style={{ display: "block", marginBottom: 12 }}>
-                  <span
-                    style={{
-                      display: "block",
-                      fontSize: 12.5,
-                      fontFamily: "ui-monospace,monospace",
-                      marginBottom: 4,
-                    }}
-                  >
-                    {n}
-                  </span>
-                  <input
-                    autoFocus={n === paramPrompt.names[0]}
-                    value={paramPrompt.values[n]}
-                    onChange={(e) =>
-                      setParamPrompt((p) =>
-                        p
-                          ? { ...p, values: { ...p.values, [n]: e.target.value } }
-                          : p
-                      )
-                    }
-                    placeholder={`value for ${n}`}
-                    style={{
-                      width: "100%",
-                      padding: "8px 10px",
-                      borderRadius: 8,
-                      border: "1px solid var(--line, #1f2630)",
-                      background: "var(--bg, #0a0d12)",
-                      color: "inherit",
-                      fontSize: 13,
-                    }}
-                  />
-                </label>
-              ))}
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 18 }}>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => setParamPrompt(null)}
-                >
-                  Cancel
-                </button>
-                <button type="submit" className="btn">
-                  Run &amp; download
-                </button>
-              </div>
-            </form>
+              ✕
+            </button>
           </div>
         </div>
       )}

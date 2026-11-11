@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Sketch,
   Bindings,
@@ -12,6 +12,9 @@ import {
   SortField,
   SortDir,
   OutputMode,
+  ReportParam,
+  PreviewResponse,
+  PreviewCell,
   cellKey,
 } from "../lib/types";
 import {
@@ -31,6 +34,118 @@ import HeaderFooterToolbox from "./HeaderFooterToolbox";
 import LogoUploader from "./LogoUploader";
 import HeaderFooterZone from "./HeaderFooterZone";
 
+// ---------------------------------------------------------------------------
+// Preview display: sort the query rows and (when grouping is on) insert group
+// header + numeric-subtotal rows, mirroring the "combined" export style so the
+// user sees roughly what the download will contain.
+// ---------------------------------------------------------------------------
+type DisplayRow =
+  | { kind: "group"; label: string }
+  | { kind: "data"; cells: PreviewCell[] }
+  | { kind: "subtotal"; cells: (PreviewCell | null)[] };
+
+function fmtCell(v: PreviewCell): string {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "number")
+    return Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100);
+  return String(v);
+}
+
+function cmpCell(a: PreviewCell, b: PreviewCell): number {
+  if (a == null && b == null) return 0;
+  if (a == null) return 1; // nulls last
+  if (b == null) return -1;
+  const na = Number(a);
+  const nb = Number(b);
+  if (a !== "" && b !== "" && !isNaN(na) && !isNaN(nb)) return na - nb;
+  return String(a).toLowerCase().localeCompare(String(b).toLowerCase());
+}
+
+function buildPreviewDisplay(
+  columns: { name: string }[],
+  rows: PreviewCell[][],
+  groupFields: string[],
+  sortFields: SortField[]
+): DisplayRow[] {
+  const idxOf = new Map<string, number>();
+  columns.forEach((c, i) => idxOf.set(c.name.toLowerCase(), i));
+
+  const gIdx = groupFields
+    .map((f) => idxOf.get(f.toLowerCase()))
+    .filter((i): i is number => i != null);
+  const sIdx = sortFields
+    .map((s) => ({ i: idxOf.get(s.field.toLowerCase()), dir: s.dir }))
+    .filter((x): x is { i: number; dir: SortDir } => x.i != null);
+
+  // Which columns are numeric (for subtotals): every present value is a number.
+  const numeric = columns.map((_, i) => {
+    let seen = false;
+    for (const r of rows) {
+      const v = r[i];
+      if (v == null || v === "") continue;
+      if (isNaN(Number(v))) return false;
+      seen = true;
+    }
+    return seen;
+  });
+
+  // Sort: group fields first (ascending), then the sort fields; stable.
+  const sorted = rows
+    .map((r, i) => ({ r, i }))
+    .sort((A, B) => {
+      for (const i of gIdx) {
+        const c = cmpCell(A.r[i], B.r[i]);
+        if (c) return c;
+      }
+      for (const s of sIdx) {
+        const c = cmpCell(A.r[s.i], B.r[s.i]);
+        if (c) return s.dir === "desc" ? -c : c;
+      }
+      return A.i - B.i;
+    })
+    .map((x) => x.r);
+
+  if (gIdx.length === 0)
+    return sorted.map((cells) => ({ kind: "data", cells }));
+
+  const out: DisplayRow[] = [];
+  const keyOf = (r: PreviewCell[]) =>
+    gIdx.map((i) => String(r[i] ?? "")).join("\u0001");
+  const labelOf = (r: PreviewCell[]) =>
+    groupFields
+      .map((f, k) => `${f}: ${r[gIdx[k]] ?? ""}`)
+      .join("     ·     ");
+
+  let bucket: PreviewCell[][] = [];
+  const flush = () => {
+    if (!bucket.length) return;
+    const sub: (PreviewCell | null)[] = columns.map((_, i) =>
+      numeric[i]
+        ? bucket.reduce(
+            (acc, r) => acc + (r[i] == null || r[i] === "" ? 0 : Number(r[i])),
+            0
+          )
+        : null
+    );
+    out.push({ kind: "subtotal", cells: sub });
+    bucket = [];
+  };
+
+  let curKey: string | null = null;
+  for (const r of sorted) {
+    const k = keyOf(r);
+    if (k !== curKey) {
+      flush();
+      out.push({ kind: "group", label: labelOf(r) });
+      curKey = k;
+    }
+    out.push({ kind: "data", cells: r });
+    bucket.push(r);
+  }
+  flush();
+  return out;
+}
+
 interface Props {
   sketch: Sketch;
   setSketch: (s: Sketch) => void;
@@ -41,8 +156,17 @@ interface Props {
   onUnbind: (r: number, c: number) => void;
   onEdit: (r: number, c: number, value: string) => void;
   onGenerate: () => void;
-  onExportExcel: () => void;
-  onExportPdf: () => void;
+  /** Report parameters (names + types) to prompt for in the preview popup. */
+  reportParams: ReportParam[];
+  /** Latest preview result (or null before the first run). */
+  previewData: PreviewResponse | null;
+  previewLoading: boolean;
+  previewError: string | null;
+  /** Run the query with these parameter values and refresh the preview. */
+  onRunPreview: (paramValues: Record<string, string>) => void;
+  /** Download Excel / PDF with the given parameter values + current group/sort. */
+  onDownloadExcel: (paramValues: Record<string, string>) => void;
+  onDownloadPdf: (paramValues: Record<string, string>) => void;
   loading: boolean;
   exporting: boolean;
   pdfExporting: boolean;
@@ -70,8 +194,13 @@ export default function MapStep({
   onUnbind,
   onEdit,
   onGenerate,
-  onExportExcel,
-  onExportPdf,
+  reportParams,
+  previewData,
+  previewLoading,
+  previewError,
+  onRunPreview,
+  onDownloadExcel,
+  onDownloadPdf,
   loading,
   exporting,
   pdfExporting,
@@ -487,20 +616,60 @@ export default function MapStep({
     setSortFields(next);
   };
 
-  // Export options popup. Clicking Generate RDL / Excel / PDF opens a modal
-  // where the user can (optionally) set grouping + sorting, then confirm.
-  const [exportTarget, setExportTarget] =
-    useState<null | "rdl" | "excel" | "pdf">(null);
-  const MODAL_LABEL = { rdl: "RDL", excel: "Excel", pdf: "PDF" } as const;
-  const closeExport = () => setExportTarget(null);
-  const runExport = () => {
-    const t = exportTarget;
-    setExportTarget(null);
-    if (t === "rdl") onGenerate();
-    else if (t === "excel") onExportExcel();
-    else if (t === "pdf") onExportPdf();
+  // ---- Preview popup (run → review → download Excel/PDF) ----
+  const [previewOpen, setPreviewOpen] = useState(false);
+  // Once the data loads, the parameters + grouping/sorting controls collapse so
+  // the table fills the popup. The user can expand them again to edit.
+  const [controlsCollapsed, setControlsCollapsed] = useState(false);
+  // Parameter values entered in the popup, keyed by bare param name.
+  const [pvParams, setPvParams] = useState<Record<string, string>>({});
+  const setPvParam = (name: string, val: string) =>
+    setPvParams((prev) => ({ ...prev, [name]: val }));
+
+  const openPreview = () => {
+    // Seed from the panel defaults, keeping anything already typed.
+    const seeded: Record<string, string> = {};
+    for (const p of reportParams)
+      seeded[p.name] = pvParams[p.name] ?? p.defaultValue ?? "";
+    setPvParams(seeded);
+    setControlsCollapsed(false); // show controls first; auto-folds once loaded
+    setPreviewOpen(true);
+    onRunPreview(seeded);
   };
+  const refreshPreview = () => onRunPreview(pvParams);
+  const closePreview = () => setPreviewOpen(false);
+
+  // Collapse the controls the moment a preview run finishes successfully.
+  const wasPreviewLoading = useRef(false);
+  useEffect(() => {
+    if (
+      previewOpen &&
+      wasPreviewLoading.current &&
+      !previewLoading &&
+      previewData?.ok
+    ) {
+      setControlsCollapsed(true);
+    }
+    wasPreviewLoading.current = previewLoading;
+  }, [previewLoading, previewData, previewOpen]);
+
+  // Short summary of the current params + grouping/sorting for the folded bar.
+  const paramSummary = reportParams
+    .map((p) => `${p.prompt || p.name}: ${pvParams[p.name] || "—"}`)
+    .join("     ·     ");
+
   const busy = loading || exporting || pdfExporting;
+
+  // Sorted + grouped display rows for the preview table.
+  const displayRows =
+    previewData?.ok && previewData.columns && previewData.rows
+      ? buildPreviewDisplay(
+          previewData.columns,
+          previewData.rows,
+          groupFields,
+          sortFields
+        )
+      : [];
 
   return (
     <>
@@ -698,197 +867,374 @@ export default function MapStep({
         </section>
       </div>
 
-      {/* Export options popup — opens from the Generate buttons below. It
-          carries the grouping + sorting controls (Excel/PDF only). */}
-      {exportTarget && (
+      {/* Preview popup — run the query with the current parameters + grouping /
+          sorting, review the data, then download Excel or PDF from here. */}
+      {previewOpen && (
         <div
           className="modal-overlay"
           role="dialog"
           aria-modal="true"
-          onClick={closeExport}
+          onClick={closePreview}
         >
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="modal-card modal-card--wide"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="modal-head">
-              <h3 className="modal-title">
-                Generate {MODAL_LABEL[exportTarget]}
-              </h3>
+              <h3 className="modal-title">Preview &amp; download</h3>
               <button
                 type="button"
                 className="modal-x"
                 aria-label="Close"
-                onClick={closeExport}
+                onClick={closePreview}
               >
                 ×
               </button>
             </div>
-            <div className="modal-body">
-              {exportTarget === "rdl" ? (
-                <p className="modal-note">
-                  Grouping and sorting apply to the Excel and PDF exports. Click
-                  Generate to download the RDL.
-                </p>
+
+            <div className="modal-body pv-body">
+              {controlsCollapsed ? (
+                <div className="pv-collapsedbar">
+                  <div className="pv-collapsed-summary">
+                    {paramSummary && (
+                      <span className="pv-sum-params">{paramSummary}</span>
+                    )}
+                    {(groupFields.length > 0 || sortFields.length > 0) && (
+                      <span className="pv-sum-gs">
+                        {groupFields.length > 0 &&
+                          `${groupFields.length} group`}
+                        {groupFields.length > 0 && sortFields.length > 0 && " · "}
+                        {sortFields.length > 0 && `${sortFields.length} sort`}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="pv-expand"
+                    onClick={() => setControlsCollapsed(false)}
+                  >
+                    ✎ Edit parameters &amp; options ▾
+                  </button>
+                </div>
               ) : (
                 <>
-                  <p className="modal-note">
-                    Optionally group and sort the data — or just click Generate.
-                  </p>
-                  <div className="gs gs--modal">
-        <div className="gs-col">
-          <div className="gs-head">Group by</div>
-          <div className="gs-chips">
-            {groupFields.map((f, i) => (
-              <span className="gs-chip" key={f}>
-                <span className="gs-chip__n">{i + 1}</span>
-                <span className="gs-chip__name" title={f}>{f}</span>
-                <button
-                  type="button"
-                  className="gs-mini"
-                  disabled={i === 0}
-                  title="Move up"
-                  onClick={() => moveGroup(i, -1)}
-                >
-                  ▲
-                </button>
-                <button
-                  type="button"
-                  className="gs-mini"
-                  disabled={i === groupFields.length - 1}
-                  title="Move down"
-                  onClick={() => moveGroup(i, 1)}
-                >
-                  ▼
-                </button>
-                <button
-                  type="button"
-                  className="gs-x"
-                  title="Remove"
-                  onClick={() => removeGroup(i)}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
-            {availableGroup.length > 0 && (
-              <select
-                className="gs-add"
-                value=""
-                onChange={(e) => {
-                  addGroup(e.target.value);
-                  e.currentTarget.selectedIndex = 0;
-                }}
-              >
-                <option value="">+ field</option>
-                {availableGroup.map((f) => (
-                  <option key={f} value={f}>{f}</option>
-                ))}
-              </select>
-            )}
-            {groupFields.length === 0 && availableGroup.length === 0 && (
-              <span className="gs-empty">no fields</span>
-            )}
-          </div>
-          {groupFields.length > 0 && (
-            <select
-              className="gs-mode"
-              value={outputMode}
-              onChange={(e) => setOutputMode(e.target.value as OutputMode)}
-              title="How groups are rendered"
-            >
-              <option value="nested">Nested subtotals</option>
-              <option value="combined">Subtotal per combination</option>
-              <option value="bursting">Separate sheet / page</option>
-            </select>
-          )}
-        </div>
-
-        <div className="gs-col">
-          <div className="gs-head">Sort by</div>
-          <div className="gs-chips">
-            {sortFields.map((s, i) => (
-              <span className="gs-chip" key={s.field}>
-                <span className="gs-chip__name" title={s.field}>{s.field}</span>
-                <button
-                  type="button"
-                  className={"gs-dir" + (s.dir === "desc" ? " desc" : "")}
-                  title={s.dir === "asc" ? "Ascending" : "Descending"}
-                  onClick={() =>
-                    setSortDir(i, s.dir === "asc" ? "desc" : "asc")
-                  }
-                >
-                  {s.dir === "asc" ? "↑" : "↓"}
-                </button>
-                <button
-                  type="button"
-                  className="gs-mini"
-                  disabled={i === 0}
-                  title="Move up"
-                  onClick={() => moveSort(i, -1)}
-                >
-                  ▲
-                </button>
-                <button
-                  type="button"
-                  className="gs-mini"
-                  disabled={i === sortFields.length - 1}
-                  title="Move down"
-                  onClick={() => moveSort(i, 1)}
-                >
-                  ▼
-                </button>
-                <button
-                  type="button"
-                  className="gs-x"
-                  title="Remove"
-                  onClick={() => removeSort(i)}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
-            {availableSort.length > 0 && (
-              <select
-                className="gs-add"
-                value=""
-                onChange={(e) => {
-                  addSort(e.target.value);
-                  e.currentTarget.selectedIndex = 0;
-                }}
-              >
-                <option value="">+ field</option>
-                {availableSort.map((f) => (
-                  <option key={f} value={f}>{f}</option>
-                ))}
-              </select>
-            )}
-            {sortFields.length === 0 && availableSort.length === 0 && (
-              <span className="gs-empty">no fields</span>
-            )}
-          </div>
-        </div>
+              {/* --- Parameters --- */}
+              {reportParams.length > 0 && (
+                <div className="pv-controls">
+                  <div className="pv-controls__head">Parameters</div>
+                  <div className="pv-params">
+                    {reportParams.map((p) => (
+                      <label className="pv-param" key={p.name}>
+                        <span className="pv-param__name" title={"@" + p.name}>
+                          {p.prompt || p.name}
+                        </span>
+                        {p.type === "Boolean" ? (
+                          <select
+                            className="pv-input"
+                            value={pvParams[p.name] ?? ""}
+                            onChange={(e) => setPvParam(p.name, e.target.value)}
+                          >
+                            <option value="">—</option>
+                            <option value="true">true</option>
+                            <option value="false">false</option>
+                          </select>
+                        ) : (
+                          <input
+                            className="pv-input"
+                            type={
+                              p.type === "Date"
+                                ? "date"
+                                : p.type === "Number"
+                                ? "number"
+                                : "text"
+                            }
+                            value={pvParams[p.name] ?? ""}
+                            placeholder={p.type === "Text" ? "value" : ""}
+                            onChange={(e) => setPvParam(p.name, e.target.value)}
+                          />
+                        )}
+                      </label>
+                    ))}
                   </div>
+                </div>
+              )}
+
+              {/* --- Group by / Sort by --- */}
+              <div className="pv-controls">
+                <div className="pv-controls__head">Grouping &amp; sorting</div>
+                <div className="gs gs--modal">
+                  <div className="gs-col">
+                    <div className="gs-head">Group by</div>
+                    <div className="gs-chips">
+                      {groupFields.map((f, i) => (
+                        <span className="gs-chip" key={f}>
+                          <span className="gs-chip__n">{i + 1}</span>
+                          <span className="gs-chip__name" title={f}>{f}</span>
+                          <button
+                            type="button"
+                            className="gs-mini"
+                            disabled={i === 0}
+                            title="Move up"
+                            onClick={() => moveGroup(i, -1)}
+                          >
+                            ▲
+                          </button>
+                          <button
+                            type="button"
+                            className="gs-mini"
+                            disabled={i === groupFields.length - 1}
+                            title="Move down"
+                            onClick={() => moveGroup(i, 1)}
+                          >
+                            ▼
+                          </button>
+                          <button
+                            type="button"
+                            className="gs-x"
+                            title="Remove"
+                            onClick={() => removeGroup(i)}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                      {availableGroup.length > 0 && (
+                        <select
+                          className="gs-add"
+                          value=""
+                          onChange={(e) => {
+                            addGroup(e.target.value);
+                            e.currentTarget.selectedIndex = 0;
+                          }}
+                        >
+                          <option value="">+ field</option>
+                          {availableGroup.map((f) => (
+                            <option key={f} value={f}>{f}</option>
+                          ))}
+                        </select>
+                      )}
+                      {groupFields.length === 0 &&
+                        availableGroup.length === 0 && (
+                          <span className="gs-empty">no fields</span>
+                        )}
+                    </div>
+                    {groupFields.length > 0 && (
+                      <select
+                        className="gs-mode"
+                        value={outputMode}
+                        onChange={(e) =>
+                          setOutputMode(e.target.value as OutputMode)
+                        }
+                        title="How groups are rendered in the download"
+                      >
+                        <option value="nested">Nested subtotals</option>
+                        <option value="combined">Subtotal per combination</option>
+                        <option value="bursting">Separate sheet / page</option>
+                      </select>
+                    )}
+                  </div>
+
+                  <div className="gs-col">
+                    <div className="gs-head">Sort by</div>
+                    <div className="gs-chips">
+                      {sortFields.map((s, i) => (
+                        <span className="gs-chip" key={s.field}>
+                          <span className="gs-chip__name" title={s.field}>
+                            {s.field}
+                          </span>
+                          <button
+                            type="button"
+                            className={"gs-dir" + (s.dir === "desc" ? " desc" : "")}
+                            title={s.dir === "asc" ? "Ascending" : "Descending"}
+                            onClick={() =>
+                              setSortDir(i, s.dir === "asc" ? "desc" : "asc")
+                            }
+                          >
+                            {s.dir === "asc" ? "↑" : "↓"}
+                          </button>
+                          <button
+                            type="button"
+                            className="gs-mini"
+                            disabled={i === 0}
+                            title="Move up"
+                            onClick={() => moveSort(i, -1)}
+                          >
+                            ▲
+                          </button>
+                          <button
+                            type="button"
+                            className="gs-mini"
+                            disabled={i === sortFields.length - 1}
+                            title="Move down"
+                            onClick={() => moveSort(i, 1)}
+                          >
+                            ▼
+                          </button>
+                          <button
+                            type="button"
+                            className="gs-x"
+                            title="Remove"
+                            onClick={() => removeSort(i)}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                      {availableSort.length > 0 && (
+                        <select
+                          className="gs-add"
+                          value=""
+                          onChange={(e) => {
+                            addSort(e.target.value);
+                            e.currentTarget.selectedIndex = 0;
+                          }}
+                        >
+                          <option value="">+ field</option>
+                          {availableSort.map((f) => (
+                            <option key={f} value={f}>{f}</option>
+                          ))}
+                        </select>
+                      )}
+                      {sortFields.length === 0 &&
+                        availableSort.length === 0 && (
+                          <span className="gs-empty">no fields</span>
+                        )}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="pv-refresh"
+                  onClick={refreshPreview}
+                  disabled={previewLoading}
+                >
+                  {previewLoading ? (
+                    <>
+                      <span className="spinner" /> Running…
+                    </>
+                  ) : (
+                    "↻ Refresh preview"
+                  )}
+                </button>
+              </div>
                 </>
               )}
-            </div>
-            <div className="modal-foot">
-              <button
-                type="button"
-                className="col-move"
-                onClick={closeExport}
+
+              {/* --- Data preview --- */}
+              <div
+                className={
+                  "pv-result" + (controlsCollapsed ? " pv-result--tall" : "")
+                }
               >
-                Cancel
+                {previewError ? (
+                  <div className="pv-error">{previewError}</div>
+                ) : previewLoading && !previewData ? (
+                  <div className="pv-empty">
+                    <span className="spinner" /> Running query…
+                  </div>
+                ) : previewData?.ok && previewData.columns ? (
+                  <>
+                    <div className="pv-meta">
+                      {previewData.rowCount ?? 0} row
+                      {previewData.rowCount === 1 ? "" : "s"}
+                      {previewData.truncated
+                        ? ` · showing first ${previewData.rows?.length ?? 0}`
+                        : ""}
+                    </div>
+                    <div className="pv-tablewrap">
+                      <table className="pv-table">
+                        <thead>
+                          <tr>
+                            {previewData.columns.map((c) => (
+                              <th key={c.name}>{c.name}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {displayRows.map((row, ri) => {
+                            const ncols = previewData.columns!.length;
+                            if (row.kind === "group") {
+                              return (
+                                <tr className="pv-grouprow" key={"g" + ri}>
+                                  <td colSpan={ncols}>{row.label}</td>
+                                </tr>
+                              );
+                            }
+                            if (row.kind === "subtotal") {
+                              return (
+                                <tr className="pv-subtotal" key={"s" + ri}>
+                                  {row.cells.map((v, ci) => (
+                                    <td key={ci}>
+                                      {v == null
+                                        ? ci === 0
+                                          ? "Subtotal"
+                                          : ""
+                                        : fmtCell(v)}
+                                    </td>
+                                  ))}
+                                </tr>
+                              );
+                            }
+                            return (
+                              <tr key={"d" + ri}>
+                                {row.cells.map((v, ci) => (
+                                  <td key={ci}>{fmtCell(v)}</td>
+                                ))}
+                              </tr>
+                            );
+                          })}
+                          {displayRows.length === 0 && (
+                            <tr>
+                              <td
+                                className="pv-norows"
+                                colSpan={previewData.columns.length}
+                              >
+                                No rows for these parameters.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                ) : (
+                  <div className="pv-empty">Run the preview to see data.</div>
+                )}
+              </div>
+            </div>
+
+            <div className="modal-foot">
+              <button type="button" className="col-move" onClick={closePreview}>
+                Close
               </button>
               <button
                 type="button"
-                className="btn-primary2"
-                onClick={runExport}
+                className="btn btn-excel"
+                onClick={() => onDownloadExcel(pvParams)}
                 disabled={busy}
+                title="Download the full result as an Excel file"
               >
-                {busy ? (
+                {exporting ? (
                   <>
-                    <span className="spinner" /> Working…
+                    <span className="spinner" /> Excel…
                   </>
                 ) : (
-                  <>Generate {MODAL_LABEL[exportTarget]} →</>
+                  "⬇ Excel"
+                )}
+              </button>
+              <button
+                type="button"
+                className="btn btn-pdf"
+                onClick={() => onDownloadPdf(pvParams)}
+                disabled={busy}
+                title="Download the full result as a PDF"
+              >
+                {pdfExporting ? (
+                  <>
+                    <span className="spinner" /> PDF…
+                  </>
+                ) : (
+                  "⬇ PDF"
                 )}
               </button>
             </div>
@@ -899,7 +1245,7 @@ export default function MapStep({
       <div className="rdl-actions">
         <button
           className="btn"
-          onClick={() => setExportTarget("rdl")}
+          onClick={onGenerate}
           disabled={loading || exporting || pdfExporting}
         >
           {loading ? (
@@ -911,32 +1257,12 @@ export default function MapStep({
           )}
         </button>
         <button
-          className="btn btn-excel"
-          onClick={() => setExportTarget("excel")}
+          className="btn btn-preview"
+          onClick={openPreview}
           disabled={loading || exporting || pdfExporting}
-          title="Run the SQL query and download the result rows as an Excel file"
+          title="Run the query, review the data, then download Excel or PDF"
         >
-          {exporting ? (
-            <>
-              <span className="spinner" /> Exporting…
-            </>
-          ) : (
-            "⬇ Excel"
-          )}
-        </button>
-        <button
-          className="btn btn-pdf"
-          onClick={() => setExportTarget("pdf")}
-          disabled={loading || exporting || pdfExporting}
-          title="Run the SQL query and download the result rows as a PDF (uses the sketch layout, grouping and page orientation)"
-        >
-          {pdfExporting ? (
-            <>
-              <span className="spinner" /> Exporting…
-            </>
-          ) : (
-            "⬇ PDF"
-          )}
+          👁 Preview &amp; download
         </button>
       </div>
     </>
